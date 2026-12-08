@@ -6,6 +6,7 @@ import { getFriendsOverviewForCurrentUser, type FriendProfile } from '../lib/db/
 import {
   getAlbumWorkspaceForCurrentUser,
   updateTrackLyrics,
+  updateTrackLyricsStatus,
   upsertConclusionSectionForCurrentUser,
   upsertTrackReviewSectionForCurrentUser,
   type AlbumWorkspace,
@@ -17,7 +18,8 @@ import {
   listLyricsOverridesForAlbum,
   saveLyricsOverrideForCurrentUser,
 } from '../lib/db/lyricsData'
-import { getLyricsAsync } from '../lib/external/geniusLyrics'
+import { fetchLyricsAsync, toLyricsStatusRecord } from '../lib/external/lyrics'
+import LyricsEmptyState from '../components/LyricsEmptyState'
 
 type SectionDraft = {
   notesLyrically: string
@@ -566,23 +568,42 @@ function AlbumReviewPage() {
     setLyricsErrorMessage(null)
     try {
       const artistName = workspace.album.artistNames[0] ?? workspace.album.artistName
-      const newLyrics = await getLyricsAsync(activeTrack.title, artistName)
-      await updateTrackLyrics(activeTrack.id, newLyrics)
+      const result = await fetchLyricsAsync({
+        songName: activeTrack.title,
+        artistName,
+        albumName: workspace.album.title,
+        durationSeconds: activeTrack.durationSeconds,
+      })
+      const status = toLyricsStatusRecord(result)
+      const setActiveTrackFields = (fields: Partial<AlbumWorkspace['tracks'][number]>) =>
+        setWorkspace((previous) => {
+          if (!previous) return previous
+          return {
+            ...previous,
+            tracks: previous.tracks.map((t) => (t.id === activeTrack.id ? { ...t, ...fields } : t)),
+          }
+        })
+
+      if (!result.ok) {
+        // Leave existing lyrics and any manual override untouched. Only record the
+        // failure when nothing is stored, so the status keeps describing what's shown.
+        console.warn(`[lyrics] re-fetch failed for "${activeTrack.title}": ${result.reason}`)
+        setLyricsErrorMessage(result.message)
+        if (!activeTrack.lyrics.trim()) {
+          await updateTrackLyricsStatus(activeTrack.id, status)
+          setActiveTrackFields({ lyricsStatus: status })
+        }
+        return
+      }
+      const newLyrics = result.lyrics
+      await updateTrackLyrics(activeTrack.id, newLyrics, status)
       await deleteLyricsOverrideForCurrentUser(workspace.userSavedAlbumId, activeTrack.trackNumber)
       setLyricsOverrideByTrack((previous) => {
         const next = { ...previous }
         delete next[activeTrack.trackNumber]
         return next
       })
-      setWorkspace((previous) => {
-        if (!previous) return previous
-        return {
-          ...previous,
-          tracks: previous.tracks.map((t) =>
-            t.id === activeTrack.id ? { ...t, lyrics: newLyrics } : t,
-          ),
-        }
-      })
+      setActiveTrackFields({ lyrics: newLyrics, lyricsStatus: status })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to re-fetch lyrics.'
       setLyricsErrorMessage(message)
@@ -1138,10 +1159,20 @@ function AlbumReviewPage() {
                   const displayed = lyricsOverrideByTrack[activeTrack.trackNumber] ?? activeTrack.lyrics
                   const hasOverride = lyricsOverrideByTrack[activeTrack.trackNumber] !== undefined
                   if (!displayed.trim()) {
-                    return <p className="vco-lyr-empty">No lyrics stored for this track.</p>
+                    return (
+                      <>
+                        <LyricsEmptyState
+                          status={activeTrack.lyricsStatus}
+                          onRetry={() => void handleRefetchLyrics()}
+                          isRetrying={isRefetchingLyrics}
+                        />
+                        {lyricsErrorMessage && <p className="vco-lyr-error">{lyricsErrorMessage}</p>}
+                      </>
+                    )
                   }
                   return (
                     <>
+                      {lyricsErrorMessage && <p className="vco-lyr-error">{lyricsErrorMessage}</p>}
                       {hasOverride && <p className="vco-lyr-edited">Edited</p>}
                       {quoteModeEnabled ? (
                         displayed.split('\n').map((line, i) =>

@@ -1,5 +1,6 @@
 import type { Json } from './database.types'
 import { supabase } from '../supabaseClient'
+import { readLyricsStatus, type LyricsStatusRecord } from '../external/lyrics'
 
 export type ReviewSectionType = 'track' | 'conclusion'
 
@@ -33,6 +34,8 @@ export type AlbumTrack = {
   title: string
   durationSeconds: number | null
   lyrics: string
+  // Outcome of the last lyrics fetch; null for tracks saved before this was recorded.
+  lyricsStatus: LyricsStatusRecord | null
 }
 
 export type ReviewSection = {
@@ -188,7 +191,7 @@ const getAlbumWorkspaceByUserId = async (
     await Promise.all([
       supabase
         .from('album_tracks')
-        .select('id, album_id, track_number, title, duration_seconds, lyrics')
+        .select('id, album_id, track_number, title, duration_seconds, lyrics, metadata')
         .eq('album_id', albumRow.id)
         .order('track_number', { ascending: true }),
       supabase
@@ -218,6 +221,7 @@ const getAlbumWorkspaceByUserId = async (
       title: track.title,
       durationSeconds: track.duration_seconds,
       lyrics: track.lyrics,
+      lyricsStatus: readLyricsStatus(track.metadata),
     })),
     sections: (sectionRows ?? []).map((section) => ({
       id: section.id,
@@ -484,15 +488,38 @@ export const removeAlbumForCurrentUser = async (userSavedAlbumId: string): Promi
   throwIfError(error, 'Failed to remove album')
 }
 
-export const updateTrackLyrics = async (trackId: string, lyrics: string): Promise<void> => {
+// album_tracks.metadata is shared jsonb; read it first so only the `lyrics` key changes.
+const mergeTrackLyricsStatus = async (trackId: string, status: LyricsStatusRecord): Promise<Json> => {
+  const { data, error } = await supabase.from('album_tracks').select('metadata').eq('id', trackId).maybeSingle()
+  throwIfError(error, 'Failed to load track metadata')
+
+  const existing = data?.metadata
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {}
+  return { ...base, lyrics: status }
+}
+
+// Stores fetched lyrics, plus the status of the fetch that produced them.
+export const updateTrackLyrics = async (
+  trackId: string,
+  lyrics: string,
+  status: LyricsStatusRecord,
+): Promise<void> => {
   await requireAuthenticatedUserId()
 
-  const { error } = await supabase
-    .from('album_tracks')
-    .update({ lyrics })
-    .eq('id', trackId)
+  const metadata = await mergeTrackLyricsStatus(trackId, status)
+  const { error } = await supabase.from('album_tracks').update({ lyrics, metadata }).eq('id', trackId)
 
   throwIfError(error, 'Failed to update track lyrics')
+}
+
+// Records a failed fetch without touching the stored lyrics.
+export const updateTrackLyricsStatus = async (trackId: string, status: LyricsStatusRecord): Promise<void> => {
+  await requireAuthenticatedUserId()
+
+  const metadata = await mergeTrackLyricsStatus(trackId, status)
+  const { error } = await supabase.from('album_tracks').update({ metadata }).eq('id', trackId)
+
+  throwIfError(error, 'Failed to update track lyrics status')
 }
 
 export const resetAlbumDataForCurrentUser = async (userSavedAlbumId: string): Promise<void> => {

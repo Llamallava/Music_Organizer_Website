@@ -1,197 +1,53 @@
-type GeniusSearchHit = {
-  result?: {
-    url?: string
-    title?: string
-    primary_artist?: {
-      name?: string
-    }
-  }
+// Genius lyrics, fetched through the `genius-lyrics` Supabase Edge Function, which
+// holds the Genius token server-side and fetches the song page (genius.com does
+// not allow cross-origin browser requests). The page HTML is parsed here.
+// Used as a fallback behind LRCLIB; see lyrics.ts.
+
+import type { LyricsFailureReason, LyricsLookup, LyricsResult } from './lyricsTypes'
+
+type LyricsFunctionResponse = {
+  url?: string
+  html?: string
+  error?: string
+  message?: string
 }
 
-type GeniusSearchResponse = {
-  response?: {
-    hits?: GeniusSearchHit[]
-  }
+const ERROR_CODE_TO_REASON: Record<string, LyricsFailureReason> = {
+  missing_env: 'not_configured',
+  search_failed: 'search_failed',
+  no_match: 'no_match',
+  page_blocked: 'page_blocked',
 }
 
-type GeniusWebSearchSection = {
-  type?: string
-  hits?: GeniusSearchHit[]
+const FAILURE_MESSAGES: Record<LyricsFailureReason, string> = {
+  not_configured: 'Genius lookup is not configured (missing token on the server).',
+  function_unreachable: 'Could not reach the Genius lyrics function.',
+  search_failed: 'Genius search failed.',
+  no_match: 'No lyrics found on Genius for this track.',
+  instrumental: 'Genius lists this track as instrumental.',
+  page_blocked: 'Genius blocked the lyrics page request.',
+  no_lyrics_in_page: 'Found the Genius page, but it had no lyrics.',
+  unknown: 'Genius lookup failed.',
 }
 
-type GeniusWebSearchResponse = {
-  response?: {
-    sections?: GeniusWebSearchSection[]
-    hits?: GeniusSearchHit[]
-  }
-}
+const failure = (reason: LyricsFailureReason, detail?: string): LyricsResult => ({
+  ok: false,
+  reason,
+  message: detail ? `${FAILURE_MESSAGES[reason]} (${detail})` : FAILURE_MESSAGES[reason],
+})
 
-const GENIUS_API_BASE = 'https://api.genius.com'
-const GENIUS_ACCESS_TOKEN = import.meta.env.VITE_GENIUS_ACCESS_TOKEN?.trim() ?? ''
+const getLyricsFunctionConfig = () => {
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
 
-let hasWarnedMissingGeniusToken = false
-
-const normalize = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-
-const fetchHtmlWithFallbacks = async (url: string): Promise<string> => {
-  const attempts = [
-    url,
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-    `https://corsproxy.io/?${encodeURIComponent(url)}`,
-  ]
-
-  for (const attemptUrl of attempts) {
-    try {
-      const response = await fetch(attemptUrl)
-      if (!response.ok) {
-        continue
-      }
-
-      const html = await response.text()
-      if (html.trim()) {
-        return html
-      }
-    } catch {
-      // Try next fallback.
-    }
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new Error('Missing Supabase environment variables.')
   }
 
-  return ''
-}
-
-const fetchJsonWithFallbacks = async (
-  urls: string[],
-  init?: RequestInit,
-): Promise<GeniusSearchResponse | GeniusWebSearchResponse | null> => {
-  for (const url of urls) {
-    try {
-      const response = await fetch(url, init)
-      if (!response.ok) {
-        continue
-      }
-
-      const json = (await response.json()) as GeniusSearchResponse | GeniusWebSearchResponse
-      if (json && typeof json === 'object') {
-        return json
-      }
-    } catch {
-      // Try next fallback.
-    }
+  return {
+    url: new URL('/functions/v1/genius-lyrics', supabaseUrl).toString(),
+    anonKey: supabaseAnonKey,
   }
-
-  return null
-}
-
-const getHitsFromSearchJson = (
-  searchJson: GeniusSearchResponse | GeniusWebSearchResponse | null,
-): GeniusSearchHit[] => {
-  const response = searchJson?.response
-  if (!response) {
-    return []
-  }
-
-  const directHits = response.hits ?? []
-  if (directHits.length > 0) {
-    return directHits
-  }
-
-  const sections = (response as { sections?: GeniusWebSearchSection[] }).sections ?? []
-  const songSection = sections.find((section: GeniusWebSearchSection) => section.type?.toLowerCase() === 'song')
-  if (songSection?.hits && songSection.hits.length > 0) {
-    return songSection.hits
-  }
-
-  for (const section of sections) {
-    if (section.hits && section.hits.length > 0) {
-      return section.hits
-    }
-  }
-
-  return []
-}
-
-const findBestHitUrl = (hits: GeniusSearchHit[], songName: string, artistName?: string): string | null => {
-  if (hits.length === 0) {
-    return null
-  }
-
-  const normalizedSongName = normalize(songName)
-  const normalizedArtist = normalize(artistName ?? '')
-
-  const scoredHits = hits
-    .map((hit, index) => {
-      const url = hit.result?.url
-      if (!url) {
-        return { index, score: Number.NEGATIVE_INFINITY, url: null as string | null }
-      }
-
-      const hitArtist = normalize(hit.result?.primary_artist?.name ?? '')
-      const hitTitle = normalize(hit.result?.title ?? '')
-
-      let score = 0
-
-      if (normalizedArtist && hitArtist) {
-        if (hitArtist === normalizedArtist) {
-          score += 6
-        } else if (hitArtist.includes(normalizedArtist) || normalizedArtist.includes(hitArtist)) {
-          score += 3
-        }
-      }
-
-      if (normalizedSongName && hitTitle) {
-        if (hitTitle === normalizedSongName) {
-          score += 6
-        } else if (hitTitle.includes(normalizedSongName) || normalizedSongName.includes(hitTitle)) {
-          score += 3
-        }
-      }
-
-      return { index, score, url }
-    })
-    .sort((a, b) => {
-      if (b.score === a.score) {
-        return a.index - b.index
-      }
-      return b.score - a.score
-    })
-
-  return scoredHits[0]?.url ?? hits[0]?.result?.url ?? null
-}
-
-const fetchSearchHits = async (
-  query: string,
-  token: string,
-  hasToken: boolean,
-): Promise<GeniusSearchHit[]> => {
-  const officialUrl = `${GENIUS_API_BASE}/search?q=${query}`
-  if (hasToken) {
-    const officialJson = await fetchJsonWithFallbacks(
-      [
-        officialUrl,
-        `https://corsproxy.io/?${encodeURIComponent(officialUrl)}`,
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(officialUrl)}`,
-      ],
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      },
-    )
-
-    const officialHits = getHitsFromSearchJson(officialJson)
-    if (officialHits.length > 0) {
-      return officialHits
-    }
-  }
-
-  const webUrl = `https://genius.com/api/search/song?q=${query}`
-  const webJson = await fetchJsonWithFallbacks([
-    webUrl,
-    `https://corsproxy.io/?${encodeURIComponent(webUrl)}`,
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(webUrl)}`,
-  ])
-
-  return getHitsFromSearchJson(webJson)
 }
 
 const extractLyricsFromHtml = (html: string): string => {
@@ -332,49 +188,44 @@ const cleanGeniusLyrics = (lyrics: string): string => {
   return cleanedLines.join('\n').trim()
 }
 
-const warnMissingGeniusTokenOnce = (): void => {
-  if (hasWarnedMissingGeniusToken) {
-    return
-  }
-
-  hasWarnedMissingGeniusToken = true
-  console.warn('VITE_GENIUS_ACCESS_TOKEN is not set. Attempting Genius lookup with fallback token value.')
-}
-
-export const getLyricsAsync = async (songName: string, artistName = ''): Promise<string> => {
+// Genius via the `genius-lyrics` Edge Function. Never throws.
+export const fetchGeniusLyricsAsync = async ({ songName, artistName = '' }: LyricsLookup): Promise<LyricsResult> => {
   const trimmedSongName = songName.trim()
-  const trimmedArtistName = artistName.trim()
-
   if (!trimmedSongName) {
-    return ''
+    return failure('no_match', 'empty track title')
   }
 
-  const hasToken = Boolean(GENIUS_ACCESS_TOKEN)
-  const token = GENIUS_ACCESS_TOKEN || 'PUT_TOKEN_HERE'
-  if (!hasToken) {
-    warnMissingGeniusTokenOnce()
-  }
-
-  const query = encodeURIComponent(
-    trimmedArtistName ? `${trimmedArtistName} ${trimmedSongName}` : trimmedSongName,
-  )
-
+  let payload: LyricsFunctionResponse
   try {
-    const hits = await fetchSearchHits(query, token, hasToken)
-    const url = findBestHitUrl(hits, trimmedSongName, trimmedArtistName)?.trim() ?? ''
+    const { url, anonKey } = getLyricsFunctionConfig()
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${anonKey}`,
+        apikey: anonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ songName: trimmedSongName, artistName: artistName.trim() }),
+    })
 
-    if (!url) {
-      return ''
+    try {
+      payload = (await response.json()) as LyricsFunctionResponse
+    } catch {
+      return failure('function_unreachable', `HTTP ${response.status}`)
     }
 
-    const html = await fetchHtmlWithFallbacks(url)
-    if (!html) {
-      return ''
+    if (!response.ok) {
+      const reason = ERROR_CODE_TO_REASON[payload.error ?? ''] ?? (response.status === 404 ? 'function_unreachable' : 'unknown')
+      return failure(reason, payload.message ?? `HTTP ${response.status}`)
     }
-
-    const lyrics = extractLyricsFromHtml(html)
-    return cleanGeniusLyrics(lyrics)
-  } catch {
-    return ''
+  } catch (error) {
+    return failure('function_unreachable', error instanceof Error ? error.message : undefined)
   }
+
+  const lyrics = cleanGeniusLyrics(extractLyricsFromHtml(payload.html ?? ''))
+  if (!lyrics) {
+    return failure('no_lyrics_in_page', payload.url)
+  }
+
+  return { ok: true, lyrics, source: 'genius', url: payload.url ?? '' }
 }

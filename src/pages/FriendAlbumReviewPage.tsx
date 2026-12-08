@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import AlbumCover from '../components/AlbumCover'
+import LyricsEmptyState from '../components/LyricsEmptyState'
 import { getFriendsOverviewForCurrentUser } from '../lib/db/friendsData'
 import { getAlbumWorkspaceForUser, type AlbumWorkspace, type ReviewSection } from '../lib/db/reviewsData'
 
@@ -312,7 +313,7 @@ function FriendAlbumReviewPage() {
                 ) : activeTrack.lyrics.trim() ? (
                   <pre className="vco-lyr-pre">{activeTrack.lyrics}</pre>
                 ) : (
-                  <p className="vco-lyr-empty">No lyrics stored for this track.</p>
+                  <LyricsEmptyState status={activeTrack.lyricsStatus} />
                 )}
               </div>
             </div>

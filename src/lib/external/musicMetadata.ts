@@ -1,5 +1,5 @@
 import type { SaveAlbumTrackInput } from '../db/reviewsData'
-import { getLyricsAsync } from './geniusLyrics'
+import { fetchLyricsAsync, toLyricsStatusRecord } from './lyrics'
 import { getAlbumCoverUrls } from './spotifyAlbumCovers'
 
 export type AlbumSearchResult = {
@@ -89,6 +89,7 @@ type MusicBrainzReleaseLookupMedia = {
 }
 
 type MusicBrainzReleaseLookupResponse = {
+  title?: string
   media?: MusicBrainzReleaseLookupMedia[]
 }
 
@@ -476,13 +477,18 @@ export const fetchAlbumTracksWithLyrics = async (
   const primaryArtistName = artistNames[0] ?? artistName
 
   const tracksWithLyrics = await mapWithConcurrency(flattenedTracks, 4, async (track) => {
-    const lyrics = await getLyricsAsync(track.title, primaryArtistName)
+    const result = await fetchLyricsAsync({
+      songName: track.title,
+      artistName: primaryArtistName,
+      albumName: data.title,
+      durationSeconds: track.durationSeconds,
+    })
     return {
       trackNumber: track.trackNumber,
       title: track.title,
       durationSeconds: track.durationSeconds,
-      lyrics,
-      metadata: {},
+      lyrics: result.ok ? result.lyrics : '',
+      metadata: { lyrics: toLyricsStatusRecord(result) },
     }
   })
 

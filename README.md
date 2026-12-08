@@ -69,7 +69,13 @@ Create a `.env` file in the project root:
 ```
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-VITE_GENIUS_ACCESS_TOKEN=your_genius_token   # optional, enables lyrics
+```
+
+Lyrics need the `genius-lyrics` Edge Function deployed with a Genius API token as a secret:
+
+```bash
+supabase secrets set GENIUS_ACCESS_TOKEN=your_genius_token
+supabase functions deploy genius-lyrics
 ```
 
 ```bash
@@ -101,7 +107,7 @@ src/
 
 - **MusicBrainz** -- album and track metadata, no auth required
 - **Cover Art Archive** -- album cover images via MusicBrainz release IDs
-- **Genius** -- song lyrics, fetched with a token or scraped as a fallback
+- **Genius** -- song lyrics, looked up through a Supabase Edge Function that holds the API token server-side
 - **Spotify** -- album covers and artist images, called through a Supabase Edge Function so the client secret stays server-side
 
 ---
