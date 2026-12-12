@@ -1,214 +1,75 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import NavBar from './components/NavBar'
-import ProtectedRoute from './components/ProtectedRoute'
+import { useEffect } from 'react'
+import { Navigate, Route, Routes, generatePath, useLocation, useParams } from 'react-router-dom'
+import { APP_ROUTES, REDIRECTS, useCurrentRoute } from './app/routes'
+import { NavBar } from './components/app/NavBar'
 import EtherealBackground from './components/EtherealBackground'
 import Starfield from './components/Starfield'
+import { Spinner } from './components/ui/States'
+import { useAuth } from './contexts/auth'
+import { APP_NAME } from './hooks/useDocumentTitle'
 
-const PAGE_SEEDS: [string, number][] = [
-  ['/friends/:id/reviews/:albumId', 65790],
-  ['/friends/:id/reviews',          54689],
-  ['/friends/:id/stats',            76801],
-  ['/friends/:id',                  43578],
-  ['/reviews/add',                  61893],
-  ['/reviews/:id',                  74912],
-  ['/artists/:name',                10245],
-  ['/friends',                      32467],
-  ['/artists',                      96134],
-  ['/stats',                        85023],
-  ['/auth',                         42561],
-  ['/search',                       21356],
-  ['/explore',                      87912],
-  ['/customize',                    99023],
-  ['/my-stuff',                     11134],
-  ['/to-listen',                    22245],
-  ['/',                             31337],
-]
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useAuth()
+  const location = useLocation()
 
-function matchPattern(pathname: string, pattern: string): boolean {
-  const a = pathname.split('/').filter(Boolean)
-  const b = pattern.split('/').filter(Boolean)
-  return a.length === b.length && b.every((seg, i) => seg.startsWith(':') || seg === a[i])
-}
-
-function seedForPath(pathname: string): number {
-  for (const [pattern, seed] of PAGE_SEEDS) {
-    if (matchPattern(pathname, pattern)) return seed
+  if (isLoading) {
+    return (
+      <div className="grid place-items-center" style={{ minHeight: 'calc(100vh - var(--nav-h))' }}>
+        <Spinner large label="Checking your session" />
+      </div>
+    )
   }
-  return 20251
+
+  if (!user) {
+    // Remember where they were headed so sign-in can send them back.
+    return <Navigate to="/auth" replace state={{ from: `${location.pathname}${location.search}` }} />
+  }
+
+  return <>{children}</>
 }
-import HomePage from './pages/HomePage'
-import AddAlbumPage from './pages/AddAlbumPage'
-import AlbumReviewPage from './pages/AlbumReviewPage'
-import AuthPage from './pages/AuthPage'
-import FriendAlbumReviewPage from './pages/FriendAlbumReviewPage'
-import FriendDetailPage from './pages/FriendDetailPage'
-import FriendsPage from './pages/FriendsPage'
-import FriendReviewsPage from './pages/FriendReviewsPage'
-import ExplorePage from './pages/ExplorePage'
-import ArtistDetailPage from './pages/ArtistDetailPage'
-import ArtistsPage from './pages/ArtistsPage'
-import MyStatsPage from './pages/MyStatsPage'
-import MyStuffPage from './pages/MyStuffPage'
-import CustomizePage from './pages/CustomizePage'
-import { BackgroundProvider } from './contexts/BackgroundContext'
-import ReviewsPage from './pages/ReviewsPage'
-import SearchPage from './pages/SearchPage'
-import ToListenPage from './pages/ToListenPage'
-// import PlaylistsPage from './pages/PlaylistsPage'
+
+function RedirectWithParams({ to }: { to: string }) {
+  const params = useParams()
+  return <Navigate to={generatePath(to, params)} replace />
+}
+
+/** Sets the default tab title for a route; pages with loaded data refine it afterwards. */
+function RouteTitle({ title }: { title: string }) {
+  useEffect(() => {
+    document.title = title === 'Library' ? APP_NAME : `${title} · ${APP_NAME}`
+  }, [title])
+  return null
+}
 
 function App() {
-  const { pathname } = useLocation()
-  const starSeed = seedForPath(pathname)
+  const { route } = useCurrentRoute()
 
   return (
-    <BackgroundProvider>
+    <>
       <EtherealBackground />
       <div aria-hidden style={{ position: 'fixed', inset: 0, zIndex: -3, pointerEvents: 'none' }}>
-        <Starfield opacity={0.55} seed={starSeed} />
+        <Starfield opacity={0.55} seed={route?.seed ?? 20251} />
       </div>
       <NavBar />
       <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/auth" element={<AuthPage />} />
-        <Route
-          path="/explore"
-          element={
-            <ProtectedRoute>
-              <ExplorePage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/customize"
-          element={
-            <ProtectedRoute>
-              <CustomizePage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/my-stuff"
-          element={
-            <ProtectedRoute>
-              <MyStuffPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/to-listen"
-          element={
-            <ProtectedRoute>
-              <ToListenPage />
-            </ProtectedRoute>
-          }
-        />
-        {/* <Route
-          path="/playlists"
-          element={
-            <ProtectedRoute>
-              <PlaylistsPage />
-            </ProtectedRoute>
-          }
-        /> */}
-        <Route
-          path="/reviews"
-          element={
-            <ProtectedRoute>
-              <ReviewsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/reviews/add"
-          element={
-            <ProtectedRoute>
-              <AddAlbumPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/reviews/:userSavedAlbumId"
-          element={
-            <ProtectedRoute>
-              <AlbumReviewPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/stats"
-          element={
-            <ProtectedRoute>
-              <MyStatsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/artists"
-          element={
-            <ProtectedRoute>
-              <ArtistsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/artists/:artistName"
-          element={
-            <ProtectedRoute>
-              <ArtistDetailPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/search"
-          element={
-            <ProtectedRoute>
-              <SearchPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/friends"
-          element={
-            <ProtectedRoute>
-              <FriendsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/friends/:friendUserId"
-          element={
-            <ProtectedRoute>
-              <FriendDetailPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/friends/:friendUserId/reviews"
-          element={
-            <ProtectedRoute>
-              <FriendReviewsPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/friends/:friendUserId/reviews/:userSavedAlbumId"
-          element={
-            <ProtectedRoute>
-              <FriendAlbumReviewPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/friends/:friendUserId/stats"
-          element={
-            <ProtectedRoute>
-              <MyStatsPage />
-            </ProtectedRoute>
-          }
-        />
+        {APP_ROUTES.map((appRoute) => (
+          <Route
+            key={appRoute.path}
+            path={appRoute.path}
+            element={
+              <>
+                <RouteTitle title={appRoute.title} />
+                {appRoute.access === 'protected' ? <RequireAuth>{appRoute.element}</RequireAuth> : appRoute.element}
+              </>
+            }
+          />
+        ))}
+        {REDIRECTS.map((redirect) => (
+          <Route key={redirect.from} path={redirect.from} element={<RedirectWithParams to={redirect.to} />} />
+        ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </BackgroundProvider>
+    </>
   )
 }
 

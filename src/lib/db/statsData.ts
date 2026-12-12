@@ -1,5 +1,6 @@
 import { supabase } from '../supabaseClient'
 import { listSavedAlbumsForCurrentUser, listSavedAlbumsForUser, type SavedAlbumCard } from './reviewsData'
+import { fetchAllByIds } from './shared'
 
 export type RankedAlbumStat = {
   userSavedAlbumId: string
@@ -49,10 +50,12 @@ export type AlbumSongRanking = {
   albumId: string
   albumTitle: string
   coverUrl: string | null
+  releaseDate: string | null
   songs: RankedSongStat[]
 }
 
 export type ArtistStatsData = {
+  albums: SavedAlbumCard[]
   topAlbumsByConclusionScore: RankedAlbumStat[]
   topAlbumsByTrackAverage: RankedAlbumStat[]
   topSongsByScore: RankedSongStat[]
@@ -69,10 +72,33 @@ type TrackScoreAccumulator = {
   totalCount: number
 }
 
-const throwIfError = (error: { message: string } | null, context: string) => {
-  if (error) {
-    throw new Error(`${context}: ${error.message}`)
-  }
+// Pages through every row so large libraries aren't silently cut off at 1000 rows.
+const loadStatsSource = async (savedAlbumIds: string[], albumIds: string[]) => {
+  const [reviewSections, trackRows] = await Promise.all([
+    fetchAllByIds(
+      savedAlbumIds,
+      (chunk, from, to) =>
+        supabase
+          .from('review_sections')
+          .select('id, user_saved_album_id, section_type, track_number, is_interlude, notes_lyrically, notes_sonically, score')
+          .in('user_saved_album_id', chunk)
+          .order('id')
+          .range(from, to),
+      'Failed to load stats source data',
+    ),
+    fetchAllByIds(
+      albumIds,
+      (chunk, from, to) =>
+        supabase
+          .from('album_tracks')
+          .select('id, album_id, track_number, title')
+          .in('album_id', chunk)
+          .order('id')
+          .range(from, to),
+      'Failed to load track metadata for stats',
+    ),
+  ])
+  return { reviewSections, trackRows }
 }
 
 const toRankedAlbumStat = (album: SavedAlbumCard, value: number): RankedAlbumStat => ({
@@ -158,17 +184,7 @@ const buildStatsFromSavedAlbums = async (savedAlbums: SavedAlbumCard[]): Promise
   const albumIds = savedAlbums.map((album) => album.albumId)
   const savedAlbumById = new Map(savedAlbums.map((album) => [album.userSavedAlbumId, album]))
 
-  const [{ data: reviewSections, error: reviewSectionsError }, { data: trackRows, error: trackRowsError }] =
-    await Promise.all([
-      supabase
-        .from('review_sections')
-        .select('user_saved_album_id, section_type, track_number, is_interlude, notes_lyrically, notes_sonically, score')
-        .in('user_saved_album_id', savedAlbumIds),
-      supabase.from('album_tracks').select('album_id, track_number, title').in('album_id', albumIds),
-    ])
-
-  throwIfError(reviewSectionsError, 'Failed to load stats source data')
-  throwIfError(trackRowsError, 'Failed to load track metadata for stats')
+  const { reviewSections, trackRows } = await loadStatsSource(savedAlbumIds, albumIds)
 
   const conclusionScoreBySavedAlbumId = new Map<string, number>()
   const trackAccumulatorBySavedAlbumId = new Map<string, TrackScoreAccumulator>()
@@ -384,6 +400,7 @@ export const getStatsForUser = async (userId: string): Promise<MyStatsData> => {
 const buildArtistStatsFromSavedAlbums = async (savedAlbums: SavedAlbumCard[]): Promise<ArtistStatsData> => {
   if (savedAlbums.length === 0) {
     return {
+      albums: [],
       topAlbumsByConclusionScore: [],
       topAlbumsByTrackAverage: [],
       topSongsByScore: [],
@@ -400,17 +417,7 @@ const buildArtistStatsFromSavedAlbums = async (savedAlbums: SavedAlbumCard[]): P
   const albumIds = savedAlbums.map((album) => album.albumId)
   const savedAlbumById = new Map(savedAlbums.map((album) => [album.userSavedAlbumId, album]))
 
-  const [{ data: reviewSections, error: reviewSectionsError }, { data: trackRows, error: trackRowsError }] =
-    await Promise.all([
-      supabase
-        .from('review_sections')
-        .select('user_saved_album_id, section_type, track_number, is_interlude, notes_lyrically, notes_sonically, score')
-        .in('user_saved_album_id', savedAlbumIds),
-      supabase.from('album_tracks').select('album_id, track_number, title').in('album_id', albumIds),
-    ])
-
-  throwIfError(reviewSectionsError, 'Failed to load stats source data')
-  throwIfError(trackRowsError, 'Failed to load track metadata for stats')
+  const { reviewSections, trackRows } = await loadStatsSource(savedAlbumIds, albumIds)
 
   const conclusionScoreBySavedAlbumId = new Map<string, number>()
   const trackAccumulatorBySavedAlbumId = new Map<string, TrackScoreAccumulator>()
@@ -583,9 +590,9 @@ const buildArtistStatsFromSavedAlbums = async (savedAlbums: SavedAlbumCard[]): P
       if (scoreB !== undefined) return 1
       return a.albumTitle.localeCompare(b.albumTitle)
     })
-    .map(({ releaseDate: _releaseDate, ...rest }) => rest)
 
   return {
+    albums: savedAlbums,
     topAlbumsByConclusionScore,
     topAlbumsByTrackAverage,
     topSongsByScore,

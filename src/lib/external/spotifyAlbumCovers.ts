@@ -49,13 +49,8 @@ export const getAlbumCoverUrls = async (
     } catch (error) {
       console.error('[spotifyAlbumCovers] error:', error)
     }
-
-    for (const { album } of uncachedIndices) {
-      const key = makeCacheKey(album.artistName, album.albumTitle)
-      if (!cache.has(key)) {
-        cache.set(key, null)
-      }
-    }
+    // Albums the request didn't answer (network error, non-200) stay uncached,
+    // so the next search retries them instead of showing "no cover" all session.
   }
 
   return albums.map(({ artistName, albumTitle }) => cache.get(makeCacheKey(artistName, albumTitle)) ?? null)

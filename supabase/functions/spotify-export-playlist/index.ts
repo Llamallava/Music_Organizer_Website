@@ -458,7 +458,7 @@ serve(async (request) => {
     return preflight
   }
 
-  let supabase = getSupabaseAdminClient()
+  const supabase = getSupabaseAdminClient()
   let exportRunId: string | null = null
   let destinationPlaylistId: string | null = null
   let destinationPlaylistUrl: string | null = null

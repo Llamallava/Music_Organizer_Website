@@ -96,14 +96,23 @@ type MusicBrainzReleaseLookupResponse = {
 const MUSICBRAINZ_BASE = 'https://musicbrainz.org/ws/2'
 
 const fetchJson = async <T>(url: string): Promise<T> => {
-  const response = await fetch(url, {
-    headers: {
-      Accept: 'application/json',
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+      },
+    })
+  } catch {
+    throw new Error("Couldn't reach MusicBrainz. Check your connection and try again.")
+  }
 
   if (!response.ok) {
-    throw new Error(`Request failed (${response.status}) for ${url}`)
+    console.warn(`[musicbrainz] ${response.status} for ${url}`)
+    if (response.status === 503 || response.status === 429) {
+      throw new Error('MusicBrainz is busy right now. Wait a few seconds and try again.')
+    }
+    throw new Error(`MusicBrainz returned an error (${response.status}). Try again in a moment.`)
   }
 
   return (await response.json()) as T
@@ -368,7 +377,17 @@ export const searchAlbums = async (input: AlbumSearchInput): Promise<AlbumSearch
   const withCover = withCovers.filter((result) => result.hasCover)
   const withoutCover = withCovers.filter((result) => !result.hasCover)
 
-  return [...withCover, ...withoutCover].map(({ dedupeKey: _dedupeKey, ...result }) => result)
+  return [...withCover, ...withoutCover].map((result) => ({
+    sourceProvider: result.sourceProvider,
+    sourceAlbumId: result.sourceAlbumId,
+    title: result.title,
+    artistName: result.artistName,
+    artistNames: result.artistNames,
+    coverUrl: result.coverUrl,
+    hasCover: result.hasCover,
+    releaseDate: result.releaseDate,
+    totalTracks: result.totalTracks,
+  }))
 }
 
 export const searchSongs = async (input: SongSearchInput): Promise<SongSearchResult[]> => {

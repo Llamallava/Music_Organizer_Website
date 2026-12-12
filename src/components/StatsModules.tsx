@@ -1,27 +1,24 @@
-import { useEffect } from 'react'
-import { animate, motion, useMotionValue, useTransform, type Variants } from 'framer-motion'
+import { useEffect, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { animate, motion, useMotionValue, useTransform } from 'framer-motion'
+import type { FavoriteWordStat, RankedAlbumStat } from '../lib/db/statsData'
+import { formatScore } from '../lib/format'
+import { albumsToRows, type ReviewLinker, type StatRow } from '../lib/statRows'
 import AlbumCover from './AlbumCover'
-import type { FavoriteWordStat, RankedAlbumStat, RankedArtistStat, RankedSongStat } from '../lib/db/statsData'
+import { Horizon } from './ui/Layout'
 
-export const formatScoreValue = (score: number) => score.toFixed(1).replace(/\.0$/, '')
-export const formatValue = (value: number, valueType: 'score' | 'words') =>
-  valueType === 'words' ? Math.round(value).toLocaleString() : formatScoreValue(value)
-
-export const listContainerVariants: Variants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.045 } },
-}
-
-export const listItemVariants: Variants = {
-  hidden: { opacity: 0, y: 8 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.22, ease: 'easeOut' } },
-}
+// Shared building blocks for the stats pages (yours, a friend's, an artist's).
+// Row adapters and link helpers live in lib/statRows.
 
 export function AnimatedCounter({ target }: { target: number }) {
   const count = useMotionValue(0)
   const display = useTransform(count, (v) => Math.round(v).toLocaleString())
 
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      count.set(target)
+      return
+    }
     const controls = animate(count, target, { duration: 1.8, ease: [0.16, 1, 0.3, 1] })
     return controls.stop
   }, [target, count])
@@ -29,225 +26,148 @@ export function AnimatedCounter({ target }: { target: number }) {
   return <motion.span>{display}</motion.span>
 }
 
-// ── AlmanacList ────────────────────────────────────────────────────────────────
+// ── Ranked list ───────────────────────────────────────────────────────────────
 
-export type AlmanacRow = {
-  id: string
-  rank: number
-  title: string
-  secondary?: string
-  value: string
-  /** Optional cover/image URL — renders a 44px thumbnail for rank-1 rows only */
-  coverUrl?: string | null
-}
-
-export function AlmanacList({
-  rows,
-  animate: shouldAnimate = true,
-  emptyText = 'No data yet.',
-}: {
-  rows: AlmanacRow[]
-  animate?: boolean
-  emptyText?: string
-}) {
-  const noMotion =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const doAnimate = shouldAnimate && !noMotion
-
-  if (rows.length === 0) {
-    return (
-      <p
-        style={{
-          fontSize: 13,
-          color: '#8b7fb8',
-          fontFamily: "'JetBrains Mono', monospace",
-          marginTop: 8,
-        }}
-      >
-        {emptyText}
-      </p>
-    )
-  }
+export function StatList({ rows, emptyText = 'Nothing here yet.' }: { rows: StatRow[]; emptyText?: string }) {
+  if (rows.length === 0) return <p className="mt-2 text-sm text-ink-3">{emptyText}</p>
 
   return (
-    <motion.ol
-      className="na-list"
-      variants={doAnimate ? listContainerVariants : undefined}
-      initial={doAnimate ? 'hidden' : undefined}
-      animate={doAnimate ? 'visible' : undefined}
-    >
-      {rows.map((row) => (
-        <motion.li
-          key={row.id}
-          className="na-list-row"
-          variants={doAnimate ? listItemVariants : undefined}
-        >
-          <span className="na-list-rank">{String(row.rank).padStart(2, '0')}</span>
-          <div
-            style={{
-              minWidth: 0,
-              display: 'flex',
-              alignItems: row.rank === 1 && row.coverUrl ? 'center' : 'flex-start',
-              gap: row.rank === 1 && row.coverUrl ? 10 : 0,
-            }}
-          >
-            {row.rank === 1 && row.coverUrl && (
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 6,
-                  overflow: 'hidden',
-                  flexShrink: 0,
-                  background: '#141028',
-                  border: '1px solid rgba(139,92,246,0.2)',
-                }}
-              >
-                <AlbumCover src={row.coverUrl} alt={row.title} loading="eager" />
-              </div>
+    <ol className="na-list">
+      {rows.map((row) => {
+        const content = (
+          <>
+            <span className="na-list-rank">{String(row.rank).padStart(2, '0')}</span>
+            <span className="na-list-main">
+              {row.coverUrl !== undefined && (
+                <span className={`na-list-thumb${row.round ? ' is-round' : ''}`}>
+                  <AlbumCover src={row.coverUrl} alt="" title={row.title} round={row.round} />
+                </span>
+              )}
+              <span className="min-w-0">
+                <span className="na-list-title block">{row.title}</span>
+                {row.secondary && <span className="na-list-sub block">{row.secondary}</span>}
+              </span>
+            </span>
+            <span className="na-list-value">{row.value}</span>
+          </>
+        )
+        return (
+          <li key={row.id}>
+            {row.href ? (
+              <Link to={row.href} className="na-list-row">{content}</Link>
+            ) : (
+              <div className="na-list-row">{content}</div>
             )}
-            <div style={{ minWidth: 0 }}>
-              <p className="na-list-title">{row.title}</p>
-              {row.secondary && <p className="na-list-sub">{row.secondary}</p>}
-            </div>
-          </div>
-          <span className="na-list-value">{row.value}</span>
-        </motion.li>
-      ))}
-    </motion.ol>
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
-// ── Row adapters ───────────────────────────────────────────────────────────────
+// ── Layout pieces ────────────────────────────────────────────────────────────
 
-export function albumsToRows(
-  albums: RankedAlbumStat[],
-  valueType: 'score' | 'words',
-  startRank = 1,
-): AlmanacRow[] {
-  return albums.map((album, i) => ({
-    id: album.userSavedAlbumId,
-    rank: startRank + i,
-    title: album.title,
-    secondary: album.artistName,
-    value: formatValue(album.value, valueType),
-    coverUrl: album.coverUrl,
-  }))
-}
-
-export function songsToRows(
-  songs: RankedSongStat[],
-  valueType: 'score' | 'words',
-  showArtist = true,
-  startRank = 1,
-): AlmanacRow[] {
-  return songs.map((song, i) => ({
-    id: `${song.userSavedAlbumId}:${song.trackNumber}`,
-    rank: startRank + i,
-    title: song.trackTitle,
-    secondary: showArtist ? `${song.artistName} — ${song.albumTitle}` : song.albumTitle,
-    value: formatValue(song.value, valueType),
-    coverUrl: song.coverUrl,
-  }))
-}
-
-export function artistsToRows(
-  artists: RankedArtistStat[],
-  imageMap?: Map<string, string | null>,
-): AlmanacRow[] {
-  const hasImages = imageMap && imageMap.size > 0
-  return artists.map((artist, i) => ({
-    id: artist.artistName,
-    rank: i + 1,
-    title: artist.artistName,
-    secondary: `${artist.albumCount} ${artist.albumCount === 1 ? 'album' : 'albums'} rated`,
-    value: formatScoreValue(artist.value),
-    ...(hasImages ? { coverUrl: imageMap!.get(artist.artistName) ?? null } : {}),
-  }))
-}
-
-// ── Kept for backwards compatibility (unused after redesign) ──────────────────
-
-export function GrandTotalWordsModule({
-  totalWords,
-  favoriteWords,
-  subtitle = 'Combined across all reviews on this account.',
-}: {
-  title?: string
-  valueLabel?: string
-  totalWords: number
-  favoriteWords: FavoriteWordStat[]
-  subtitle?: string
-}) {
+/** Soft coloured glow behind a hero cover. */
+export function NebulaCover({ coverUrl, title, href }: { coverUrl: string | null; title: string; href?: string }) {
+  const cover = (
+    <div className="na-hero-cover-wrap relative z-[1]">
+      <AlbumCover src={coverUrl} alt={`${title} cover`} title={title} loading="eager" />
+    </div>
+  )
   return (
-    <article className="vco-panel col-span-2" style={{ padding: 20 }}>
-      <div className="grid gap-5 md:grid-cols-2">
+    <div className="relative inline-block">
+      <div aria-hidden className="pointer-events-none absolute" style={{ inset: -56 }}>
+        <div className="absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle at 50% 50%, rgba(167,139,250,0.45) 0%, transparent 68%)', filter: 'blur(28px)' }} />
+        <div className="absolute rounded-full" style={{ inset: 24, background: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.28) 0%, transparent 70%)', filter: 'blur(22px)' }} />
+        <div className="absolute rounded-full" style={{ inset: 40, background: 'radial-gradient(circle at 40% 60%, rgba(244,114,182,0.18) 0%, transparent 70%)', filter: 'blur(30px)' }} />
+      </div>
+      {href ? <Link to={href} aria-label={`Open ${title}`}>{cover}</Link> : cover}
+    </div>
+  )
+}
+
+export function StatsSection({ numeral, title, subLabel, children }: { numeral: string; title: string; subLabel: string; children: ReactNode }) {
+  return (
+    <section>
+      <Horizon label={`${numeral} · ${title}`} />
+      <div className="na-section-header">
+        <span className="na-roman">{numeral}</span>
+        <h2 className="na-section-title">{title}</h2>
+        <span className="na-section-sub">{subLabel}</span>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+export function StatCard({ label, rows, emptyText, isLoading = false }: { label: string; rows: StatRow[]; emptyText?: string; isLoading?: boolean }) {
+  return (
+    <div className="na-card" style={{ padding: '16px 20px' }} aria-busy={isLoading || undefined}>
+      <p className="na-card-heading">{label}</p>
+      <div style={{ opacity: isLoading ? 0.4 : 1, transition: 'opacity 0.3s' }}>
+        <StatList rows={rows} emptyText={emptyText} />
+      </div>
+    </div>
+  )
+}
+
+/** The best album, big, with the next nine beside it. */
+export function TopAlbumsHero({ albums, link, label }: { albums: RankedAlbumStat[]; link: ReviewLinker; label: string }) {
+  const hero = albums[0]
+  if (!hero) {
+    return <p className="my-10 text-sm text-ink-3">No album scores yet. Give an album a conclusion score and it will show up here.</p>
+  }
+  return (
+    <div className="na-hero">
+      <div className="na-hero-left">
+        <NebulaCover coverUrl={hero.coverUrl} title={hero.title} href={link(hero.userSavedAlbumId)} />
+        <div className="mt-5 max-w-[300px] text-center">
+          <Link to={link(hero.userSavedAlbumId)} className="block truncate text-[15px] font-bold text-ink hover:underline">{hero.title}</Link>
+          <p className="mt-1 text-sm text-ink-3">{hero.artistName}</p>
+        </div>
+      </div>
+      <div className="na-hero-right">
+        <p className="na-kicker">{label}</p>
+        <div className="mt-1 flex items-baseline gap-3">
+          <span className="na-display-num" style={{ fontSize: 88 }}>{formatScore(hero.value)}</span>
+          <span className="font-mono text-sm text-ink-3">/ 10</span>
+        </div>
+        <div className="mt-6">
+          <StatList rows={albumsToRows(albums.slice(1), 'score', link, 2)} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function Ledger({ totalWords, favoriteWords, caption }: { totalWords: number; favoriteWords: FavoriteWordStat[]; caption: string }) {
+  return (
+    <section>
+      <Horizon label="The ledger" />
+      <div className="na-card na-ledger">
         <div>
-          <p
-            style={{
-              fontSize: 36,
-              fontWeight: 900,
-              background: 'linear-gradient(135deg, #e0d7ff 0%, #a78bfa 55%, #38bdf8 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              letterSpacing: '-0.02em',
-              fontFamily: "'Sora', sans-serif",
-            }}
-          >
+          <p className="na-kicker mb-1.5">Words written</p>
+          <p className="na-display-num block" style={{ fontSize: 68 }}>
             <AnimatedCounter target={totalWords} />
           </p>
-          <p
-            style={{
-              marginTop: 4,
-              fontFamily: "'JetBrains Mono', monospace",
-              fontSize: 9,
-              letterSpacing: 2,
-              textTransform: 'uppercase',
-              color: '#7c6fad',
-            }}
-          >
-            {subtitle}
-          </p>
+          <p className="na-col-label mt-2">{caption}</p>
         </div>
         <div>
-          <p style={{ fontSize: 13, fontWeight: 600, color: '#ede9fe' }}>Your favorite words:</p>
+          <p className="mb-3.5 text-[13px] font-semibold text-ink">Most-used words</p>
           {favoriteWords.length > 0 ? (
-            <ul style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {favoriteWords.map((item, index) => (
-                <li
-                  key={item.word}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    borderRadius: 4,
-                    background: 'rgba(20, 16, 40, 0.7)',
-                    border: '1px solid rgba(42, 37, 72, 0.9)',
-                    padding: '6px 10px',
-                    fontSize: 13,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontWeight: 600,
-                      fontFamily: "'JetBrains Mono', monospace",
-                      color: '#ede9fe',
-                    }}
-                  >
-                    {index + 1}. {item.word}
-                  </span>
-                  <span style={{ fontFamily: "'JetBrains Mono', monospace", color: '#7c6fad' }}>
-                    {item.count.toLocaleString()}
-                  </span>
-                </li>
+            <div className="flex flex-wrap gap-2">
+              {favoriteWords.map((item) => (
+                <span key={item.word} className="na-word-pill">
+                  {item.word}
+                  <span>{item.count.toLocaleString()}</span>
+                </span>
               ))}
-            </ul>
+            </div>
           ) : (
-            <p style={{ marginTop: 8, fontSize: 13, color: '#7c6fad' }}>No words yet.</p>
+            <p className="text-sm text-ink-3">No words yet.</p>
           )}
         </div>
       </div>
-    </article>
+    </section>
   )
 }

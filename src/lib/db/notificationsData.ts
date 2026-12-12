@@ -1,5 +1,6 @@
 import { supabase } from '../supabaseClient'
 import type { Json } from './database.types'
+import { requireAuthenticatedUserId, throwIfError } from './shared'
 
 export type ExploreNotification =
   | {
@@ -9,6 +10,7 @@ export type ExploreNotification =
       songName: string
       artistName: string
       friendDisplayName: string
+      friendUserId: string
       isOld: boolean
     }
   | {
@@ -18,6 +20,7 @@ export type ExploreNotification =
       songName: string
       artistName: string
       friendDisplayName: string
+      friendUserId: string
     }
   | {
       id: 'to_listen_backlog'
@@ -37,23 +40,6 @@ type NotificationEventRow = {
 
 const REQUEST_OLD_AFTER_DAYS = 3
 
-const throwIfError = (error: { message: string } | null, context: string) => {
-  if (error) {
-    throw new Error(`${context}: ${error.message}`)
-  }
-}
-
-const requireAuthenticatedUserId = async () => {
-  const { data, error } = await supabase.auth.getUser()
-  throwIfError(error, 'Failed to resolve current user')
-
-  const userId = data.user?.id
-  if (!userId) {
-    throw new Error('No authenticated user. Sign in first.')
-  }
-
-  return userId
-}
 
 const getPayloadObject = (payload: Json): Record<string, Json> => {
   if (!payload || Array.isArray(payload) || typeof payload !== 'object') {
@@ -196,6 +182,7 @@ export const listExploreNotificationsForCurrentUser = async (): Promise<ExploreN
           createdAt: row.created_at,
           songName,
           artistName,
+          friendUserId: senderUserId,
           isOld: isOlderThanDays(row.created_at, REQUEST_OLD_AFTER_DAYS),
           friendDisplayName: buildFriendDisplayName(
             profile?.username ?? null,
@@ -219,6 +206,7 @@ export const listExploreNotificationsForCurrentUser = async (): Promise<ExploreN
         createdAt: row.created_at,
         songName,
         artistName,
+        friendUserId: listenerUserId,
         friendDisplayName: buildFriendDisplayName(
           profile?.username ?? null,
           profile?.friendCode ?? null,
@@ -230,7 +218,8 @@ export const listExploreNotificationsForCurrentUser = async (): Promise<ExploreN
 
   const backlogCount = toListenCount ?? 0
   if (backlogCount > 0) {
-    notifications.unshift({
+    // A standing reminder, not an event: list it after real notifications.
+    notifications.push({
       id: 'to_listen_backlog',
       type: 'to_listen_backlog',
       createdAt: new Date().toISOString(),
@@ -239,4 +228,36 @@ export const listExploreNotificationsForCurrentUser = async (): Promise<ExploreN
   }
 
   return notifications
+}
+
+/** Notification events newer than sinceIso (all of them when null). Drives the bell badge. */
+export const countNotificationsSince = async (sinceIso: string | null): Promise<number> => {
+  const userId = await requireAuthenticatedUserId()
+  let query = supabase
+    .from('notification_events')
+    .select('id', { head: true, count: 'exact' })
+    .eq('user_id', userId)
+  if (sinceIso) query = query.gt('created_at', sinceIso)
+  const { count, error } = await query
+  throwIfError(error, 'Failed to count notifications')
+  return count ?? 0
+}
+
+export const describeNotification = (notification: ExploreNotification): string => {
+  if (notification.type === 'recommendation_received') {
+    return notification.isOld
+      ? `You still have a recommendation from ${notification.friendDisplayName}: "${notification.songName}" by ${notification.artistName}.`
+      : `${notification.friendDisplayName} sent you "${notification.songName}" by ${notification.artistName}.`
+  }
+  if (notification.type === 'recommendation_listened') {
+    return `${notification.friendDisplayName} listened to "${notification.songName}" by ${notification.artistName}.`
+  }
+  const label = notification.count === 1 ? 'song' : 'songs'
+  return `You have ${notification.count} ${label} in your To-Listen list.`
+}
+
+/** Where clicking a notification should take you. */
+export const notificationHref = (notification: ExploreNotification): string => {
+  if (notification.type === 'recommendation_listened') return `/friends/${notification.friendUserId}`
+  return '/to-listen'
 }

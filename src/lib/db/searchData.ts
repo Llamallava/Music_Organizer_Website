@@ -2,6 +2,7 @@ import { supabase } from '../supabaseClient'
 import { listSavedAlbumsForCurrentUser } from './reviewsData'
 import { listAllTagsForCurrentUser } from './tagsData'
 import { listAllLyricsOverridesForCurrentUser } from './lyricsData'
+import { fetchAllByIds } from './shared'
 
 export type SearchSongRecord = {
   userSavedAlbumId: string
@@ -14,18 +15,14 @@ export type SearchSongRecord = {
   trackTitle: string
   lyrics: string
   reviewNotes: string
+  notesLyrically: string
+  notesSonically: string
   score: number | null
   isInterlude: boolean
   tags: string[]
 }
 
 const toTrackKey = (savedAlbumId: string, trackNumber: number) => `${savedAlbumId}:${trackNumber}`
-
-const throwIfError = (error: { message: string } | null, context: string) => {
-  if (error) {
-    throw new Error(`${context}: ${error.message}`)
-  }
-}
 
 export const listSearchSongsForCurrentUser = async (): Promise<SearchSongRecord[]> => {
   const savedAlbums = await listSavedAlbumsForCurrentUser()
@@ -38,24 +35,34 @@ export const listSearchSongsForCurrentUser = async (): Promise<SearchSongRecord[
   const albumIds = savedAlbums.map((album) => album.albumId)
   const savedAlbumByAlbumId = new Map(savedAlbums.map((album) => [album.albumId, album]))
 
-  const [
-    { data: reviewRows, error: reviewError },
-    { data: trackRows, error: trackError },
-    allTags,
-    allLyricsOverrides,
-  ] = await Promise.all([
-    supabase
-      .from('review_sections')
-      .select('user_saved_album_id, track_number, is_interlude, notes_lyrically, notes_sonically, score')
-      .in('user_saved_album_id', savedAlbumIds)
-      .eq('section_type', 'track'),
-    supabase.from('album_tracks').select('album_id, track_number, title, lyrics').in('album_id', albumIds),
+  // Paged so large libraries aren't silently cut off at Supabase's 1000-row limit.
+  const [reviewRows, trackRows, allTags, allLyricsOverrides] = await Promise.all([
+    fetchAllByIds(
+      savedAlbumIds,
+      (chunk, from, to) =>
+        supabase
+          .from('review_sections')
+          .select('id, user_saved_album_id, track_number, is_interlude, notes_lyrically, notes_sonically, score')
+          .in('user_saved_album_id', chunk)
+          .eq('section_type', 'track')
+          .order('id')
+          .range(from, to),
+      'Failed to load review sections for search',
+    ),
+    fetchAllByIds(
+      albumIds,
+      (chunk, from, to) =>
+        supabase
+          .from('album_tracks')
+          .select('id, album_id, track_number, title, lyrics')
+          .in('album_id', chunk)
+          .order('id')
+          .range(from, to),
+      'Failed to load track metadata for search',
+    ),
     listAllTagsForCurrentUser(),
     listAllLyricsOverridesForCurrentUser(),
   ])
-
-  throwIfError(reviewError, 'Failed to load review sections for search')
-  throwIfError(trackError, 'Failed to load track metadata for search')
 
   const toTagKey = (savedAlbumId: string, trackNumber: number) => `${savedAlbumId}:${trackNumber}`
 
@@ -103,6 +110,8 @@ export const listSearchSongsForCurrentUser = async (): Promise<SearchSongRecord[
       trackTitle: track.title,
       lyrics: allLyricsOverrides[toTagKey(album.userSavedAlbumId, track.track_number)] ?? track.lyrics,
       reviewNotes: [review?.notesLyrically ?? '', review?.notesSonically ?? ''].join(' '),
+      notesLyrically: review?.notesLyrically ?? '',
+      notesSonically: review?.notesSonically ?? '',
       score: review?.score ?? null,
       isInterlude: review?.isInterlude ?? false,
       tags: allTags[toTagKey(album.userSavedAlbumId, track.track_number)] ?? [],

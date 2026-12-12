@@ -185,6 +185,65 @@ export const setBackgroundAllCoversEnabledForCurrentUser = async (enabled: boole
   }
 }
 
+export type MyProfile = {
+  username: string | null
+  friendCode: string | null
+}
+
+export const getMyProfile = async (): Promise<MyProfile> => {
+  const userId = await requireAuthenticatedUserId()
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('username, friend_code')
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) {
+    throw new Error(`Failed to load profile: ${error.message}`)
+  }
+
+  return { username: data?.username ?? null, friendCode: data?.friend_code ?? null }
+}
+
+export const updateMyUsername = async (nextUsername: string): Promise<string> => {
+  const trimmed = nextUsername.trim()
+  if (trimmed.length < 3 || trimmed.length > 32) {
+    throw new Error('Username must be between 3 and 32 characters.')
+  }
+
+  const { error } = await supabase.rpc('update_my_username', { next_username: trimmed })
+  if (error) {
+    const taken = error.code === '23505' || error.message.toLowerCase().includes('duplicate key value')
+    throw new Error(taken ? 'That username is already taken.' : `Couldn't update username: ${error.message}`)
+  }
+
+  // Keep auth metadata in step; the profile row is the source of truth, so a failure here is harmless.
+  await supabase.auth.updateUser({ data: { username: trimmed } })
+  return trimmed
+}
+
+export const updateMyPassword = async (nextPassword: string): Promise<void> => {
+  if (nextPassword.length < 8) {
+    throw new Error('Password must be at least 8 characters.')
+  }
+  const { error } = await supabase.auth.updateUser({ password: nextPassword })
+  if (error) {
+    throw new Error(`Couldn't change password: ${error.message}`)
+  }
+}
+
+/** Supabase emails a confirmation link; the address changes once it's confirmed. */
+export const updateMyEmail = async (nextEmail: string): Promise<void> => {
+  const trimmed = nextEmail.trim()
+  if (!trimmed) {
+    throw new Error('Enter an email address.')
+  }
+  const { error } = await supabase.auth.updateUser({ email: trimmed })
+  if (error) {
+    throw new Error(`Couldn't change email: ${error.message}`)
+  }
+}
+
 export const setHomeBackgroundForCurrentUser = async (coverUrl: string | null): Promise<void> => {
   const { error } = await supabase.rpc('set_home_background', { next_cover_url: coverUrl })
 

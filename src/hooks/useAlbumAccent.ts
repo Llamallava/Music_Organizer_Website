@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 
 export type AccentColor = { h: number; s: number; l: number }
 
@@ -82,29 +82,43 @@ function extractAccentFromImage(img: HTMLImageElement): AccentColor | null {
   }
 }
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+
+/**
+ * CSS variables that recolour `--accent` from a cover. The picked hue and saturation are
+ * used as-is; lightness only gets a floor and ceiling, because the accent now colours
+ * text (scores, track numbers) and a near-black or near-white one would be unreadable on
+ * the dark panels. Returns undefined to keep the default violet.
+ */
+export const accentStyle = (accent: AccentColor | null): CSSProperties | undefined => {
+  if (!accent) return undefined
+  const s = accent.s
+  const l = clamp(accent.l, 58, 82)
+  return {
+    '--accent-h': accent.h,
+    '--accent-s': `${s}%`,
+    '--accent-l': `${l}%`,
+    // --accent is resolved where it's declared, so it has to be re-declared here too.
+    '--accent': `hsl(${accent.h} ${s}% ${l}%)`,
+  } as CSSProperties
+}
+
 export function useAlbumAccent(coverUrl: string | null | undefined): AccentColor | null {
-  const [accent, setAccent] = useState<AccentColor | null>(null)
+  const [result, setResult] = useState<{ url: string; accent: AccentColor | null } | null>(null)
 
   useEffect(() => {
-    if (!coverUrl) {
-      setAccent(null)
-      return
-    }
+    if (!coverUrl) return
 
     let cancelled = false
     const img = new Image()
     img.crossOrigin = 'anonymous'
 
     img.onload = () => {
-      if (cancelled) return
-      setAccent(extractAccentFromImage(img))
+      if (!cancelled) setResult({ url: coverUrl, accent: extractAccentFromImage(img) })
     }
-
     img.onerror = () => {
-      if (cancelled) return
-      setAccent(null)
+      if (!cancelled) setResult({ url: coverUrl, accent: null })
     }
-
     img.src = coverUrl
 
     return () => {
@@ -114,5 +128,6 @@ export function useAlbumAccent(coverUrl: string | null | undefined): AccentColor
     }
   }, [coverUrl])
 
-  return accent
+  // Derived rather than reset in the effect: a stale result for another cover is ignored.
+  return coverUrl && result?.url === coverUrl ? result.accent : null
 }

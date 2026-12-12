@@ -1,513 +1,136 @@
-import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
+import { Link, useParams } from 'react-router-dom'
+import { AlbumCard, AlbumGrid, AlbumGridSkeleton } from '../components/album/AlbumCard'
 import AlbumCover from '../components/AlbumCover'
-import Starfield from '../components/Starfield'
-import { StellarHorizon } from '../components/StellarHorizon'
-import {
-  AlmanacList,
-  type AlmanacRow,
-  albumsToRows,
-  AnimatedCounter,
-  formatScoreValue,
-  songsToRows,
-} from '../components/StatsModules'
-import {
-  getArtistStatsForCurrentUser,
-  type AlbumSongRanking,
-  type ArtistStatsData,
-} from '../lib/db/statsData'
-
-// ── Nebula wash behind the hero cover (shared with MyStatsPage) ───────────────
-
-function NebulaCover({
-  coverUrl,
-  alt,
-}: {
-  coverUrl: string | null
-  alt: string
-}) {
-  return (
-    <div style={{ position: 'relative', display: 'inline-block' }}>
-      <div
-        aria-hidden
-        style={{ position: 'absolute', inset: -56, zIndex: 0, pointerEvents: 'none' }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            borderRadius: '50%',
-            background:
-              'radial-gradient(circle at 50% 50%, rgba(167,139,250,0.45) 0%, transparent 68%)',
-            filter: 'blur(28px)',
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            inset: 24,
-            borderRadius: '50%',
-            background:
-              'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.28) 0%, transparent 70%)',
-            filter: 'blur(22px)',
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            inset: 40,
-            borderRadius: '50%',
-            background:
-              'radial-gradient(circle at 40% 60%, rgba(244,114,182,0.18) 0%, transparent 70%)',
-            filter: 'blur(30px)',
-          }}
-        />
-      </div>
-      <div className="na-hero-cover-wrap" style={{ position: 'relative', zIndex: 1 }}>
-        <AlbumCover src={coverUrl} alt={alt} loading="eager" />
-      </div>
-    </div>
-  )
-}
-
-// ── Section wrapper ────────────────────────────────────────────────────────────
-
-function AlmanacSection({
-  numeral,
-  title,
-  subLabel,
-  dividerLabel,
-  children,
-}: {
-  numeral: string
-  title: string
-  subLabel: string
-  dividerLabel: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <StellarHorizon label={dividerLabel} />
-      <div className="na-section-header">
-        <span className="na-roman">{numeral}</span>
-        <h2 className="na-section-title">{title}</h2>
-        <span className="na-section-sub">{subLabel}</span>
-      </div>
-      {children}
-    </>
-  )
-}
-
-// ── Almanac card panel ─────────────────────────────────────────────────────────
-
-function AlmanacCard({ label, rows }: { label: string; rows: AlmanacRow[] }) {
-  return (
-    <div className="na-card" style={{ padding: '16px 20px' }}>
-      <p className="na-card-heading">{label}</p>
-      <AlmanacList rows={rows} />
-    </div>
-  )
-}
-
-// ── Per-album song ranking ─────────────────────────────────────────────────────
+import { Ledger, StatCard, StatList, StatsSection, TopAlbumsHero } from '../components/StatsModules'
+import { albumsToRows, ownReviewLink, songsToRows } from '../lib/statRows'
+import { ButtonLink } from '../components/ui/Button'
+import { Horizon } from '../components/ui/Layout'
+import { EmptyState, ErrorState } from '../components/ui/States'
+import { useAsync } from '../hooks/useAsync'
+import { useDocumentTitle } from '../hooks/useDocumentTitle'
+import { listLibraryForCurrentUser } from '../lib/db/reviewsData'
+import { getArtistStatsForCurrentUser, type AlbumSongRanking } from '../lib/db/statsData'
+import { getArtistImageUrls } from '../lib/external/spotifyArtistImages'
+import { formatScore, pluralize, releaseYear } from '../lib/format'
 
 function AlbumRankingCard({ ranking }: { ranking: AlbumSongRanking }) {
-  const rows = ranking.songs.map((song, i) => ({
-    id: `${song.userSavedAlbumId}:${song.trackNumber}`,
-    rank: i + 1,
-    title: song.trackTitle,
-    value: formatScoreValue(song.value),
-  }))
-
+  const href = ownReviewLink(ranking.userSavedAlbumId)
   return (
     <div className="na-card" style={{ padding: '16px 20px' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          marginBottom: 14,
-        }}
-      >
-        <div
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 6,
-            overflow: 'hidden',
-            background: '#141028',
-            flexShrink: 0,
-          }}
-        >
-          <AlbumCover src={ranking.coverUrl} alt={`${ranking.albumTitle} cover`} loading="lazy" />
+      <Link to={href} className="mb-3.5 flex items-center gap-3 hover:[&_p:first-child]:underline">
+        <div className="w-10 shrink-0">
+          <AlbumCover src={ranking.coverUrl} alt="" title={ranking.albumTitle} />
         </div>
-        <div style={{ minWidth: 0 }}>
-          <p
-            style={{
-              fontFamily: "'Sora', sans-serif",
-              fontSize: 13,
-              fontWeight: 700,
-              color: '#f2efff',
-              margin: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {ranking.albumTitle}
-          </p>
-          <p className="na-col-label" style={{ margin: '2px 0 0' }}>
-            Song Rankings by Score
-          </p>
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-bold text-ink">{ranking.albumTitle}</p>
+          <p className="na-col-label">{releaseYear(ranking.releaseDate) || 'Songs by score'}</p>
         </div>
-      </div>
-
-      {rows.length === 0 ? (
-        <p
-          style={{
-            fontSize: 13,
-            color: '#8b7fb8',
-            fontFamily: "'JetBrains Mono', monospace",
-          }}
-        >
-          No scored tracks yet.
-        </p>
-      ) : (
-        <AlmanacList rows={rows} />
-      )}
+      </Link>
+      <StatList
+        emptyText="No scored tracks yet."
+        rows={ranking.songs.map((song, index) => ({
+          id: `${song.userSavedAlbumId}:${song.trackNumber}`,
+          rank: index + 1,
+          title: song.trackTitle,
+          value: formatScore(song.value),
+          href: ownReviewLink(song.userSavedAlbumId, song.trackNumber),
+        }))}
+      />
     </div>
   )
 }
 
-// ── Page ───────────────────────────────────────────────────────────────────────
-
 function ArtistDetailPage() {
-  const { artistName } = useParams<{ artistName: string }>()
-  const decodedName = artistName ? decodeURIComponent(artistName) : 'Unknown Artist'
+  const { artistName = '' } = useParams()
+  useDocumentTitle(artistName)
+  const stats = useAsync(`artist-stats:${artistName}`, () => getArtistStatsForCurrentUser(artistName))
+  const library = useAsync('library:artist-page', listLibraryForCurrentUser)
+  const image = useAsync(`artist-image:${artistName}`, async () => (await getArtistImageUrls([artistName])).get(artistName) ?? null)
 
-  const [statsData, setStatsData] = useState<ArtistStatsData | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [minElapsed, setMinElapsed] = useState(false)
-
-  useEffect(() => {
-    setMinElapsed(false)
-    const id = setTimeout(() => setMinElapsed(true), 650)
-    return () => clearTimeout(id)
-  }, [decodedName])
-
-  useEffect(() => {
-    let isActive = true
-
-    const loadStats = async () => {
-      setIsLoading(true)
-      setErrorMessage(null)
-
-      try {
-        const data = await getArtistStatsForCurrentUser(decodedName)
-        if (!isActive) return
-        setStatsData(data)
-      } catch (error) {
-        if (!isActive) return
-        const message = error instanceof Error ? error.message : 'Failed to load stats.'
-        setErrorMessage(message)
-      } finally {
-        if (isActive) setIsLoading(false)
-      }
-    }
-
-    void loadStats()
-    return () => { isActive = false }
-  }, [decodedName])
-
-  const topAlbumsByScore = statsData?.topAlbumsByConclusionScore ?? []
-  const heroAlbum = topAlbumsByScore[0] ?? null
+  // Library summaries carry review progress; fall back to the plain album list while they load.
+  const albums = stats.data?.albums ?? []
+  const summaryById = new Map((library.data ?? []).map((album) => [album.userSavedAlbumId, album]))
+  const data = stats.data
 
   return (
     <div className="na-page">
-      <Starfield opacity={0.55} seed={10245} />
-
       <main className="na-content">
-        {/* ── Masthead ── */}
-        <div
-          style={{
-            textAlign: 'center',
-            paddingTop: 48,
-            paddingBottom: 8,
-          }}
-        >
-          <h1
-            style={{
-              fontFamily: "'Sora', sans-serif",
-              fontSize: 52,
-              fontWeight: 800,
-              color: '#f2efff',
-              letterSpacing: '-0.02em',
-              lineHeight: 1.1,
-              margin: 0,
-            }}
-          >
-            {decodedName}
-          </h1>
-        </div>
+        <header className="page-header">
+          <div className="flex min-w-0 items-center gap-5">
+            <div className="w-24 shrink-0 sm:w-28">
+              <AlbumCover src={image.data ?? albums[0]?.coverUrl ?? null} alt="" title={artistName} round className="cover-halo" loading="eager" />
+            </div>
+            <div className="min-w-0">
+              <p className="eyebrow mb-1">Artist</p>
+              <h1 className="page-title">{artistName}</h1>
+              {data && <p className="page-subtitle">{pluralize(albums.length, 'album')} in your library</p>}
+            </div>
+          </div>
+        </header>
 
-        {/* ── Loading / Error / Content ── */}
-        <AnimatePresence mode="wait">
-          {(isLoading || !minElapsed) ? (
-            <motion.p
-              key="loading"
-              className="vco-loading"
-              style={{ marginTop: 40, textAlign: 'center' }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.45 }}
-            >
-              Loading stats…
-            </motion.p>
-          ) : errorMessage ? (
-            <motion.div
-              key="error"
-              className="vco-msg-err"
-              style={{ marginTop: 24, marginLeft: 0, marginRight: 0 }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.45 }}
-            >
-              Could not load stats. {errorMessage}
-            </motion.div>
-          ) : statsData ? (
-            <motion.div
-              key="content"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.7, ease: 'easeOut' }}
-            >
+        {stats.error && <ErrorState title="Couldn't load this artist" message={stats.error} onRetry={stats.reload} />}
+        {stats.isLoading && <AlbumGridSkeleton count={6} />}
+
+        {data && albums.length === 0 && (
+          <EmptyState title="No albums by this artist" action={<ButtonLink to={`/reviews/add?artist=${encodeURIComponent(artistName)}`} variant="primary">Find their albums</ButtonLink>}>
+            Albums you add by {artistName} will be collected here.
+          </EmptyState>
+        )}
+
+        {data && albums.length > 0 && (
           <>
-            {/* ── Hero: Top Albums by Score ── */}
-            <StellarHorizon label="I · THE VAULT" />
-
-            {heroAlbum ? (
-              <div className="na-hero">
-                <div className="na-hero-left">
-                  <NebulaCover
-                    coverUrl={heroAlbum.coverUrl}
-                    alt={`${heroAlbum.title} cover`}
-                  />
-                  <div style={{ textAlign: 'center', marginTop: 18 }}>
-                    <p
-                      style={{
-                        fontFamily: "'Sora', sans-serif",
-                        fontSize: 15,
-                        fontWeight: 700,
-                        color: '#f2efff',
-                        margin: 0,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        maxWidth: 300,
-                      }}
-                    >
-                      {heroAlbum.title}
-                    </p>
-                    <p
-                      style={{
-                        fontFamily: "'JetBrains Mono', monospace",
-                        fontSize: 11,
-                        color: '#8b7fb8',
-                        marginTop: 4,
-                      }}
-                    >
-                      {heroAlbum.artistName}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="na-hero-right">
-                  <div>
-                    <p className="na-kicker" style={{ marginBottom: 4 }}>
-                      Top Albums · BY CONCLUSION SCORE
-                    </p>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'baseline',
-                        gap: 10,
-                        marginTop: 4,
-                      }}
-                    >
-                      <span className="na-display-num" style={{ fontSize: 88 }}>
-                        {formatScoreValue(heroAlbum.value)}
-                      </span>
-                      <div>
-                        <p
-                          style={{
-                            fontFamily: "'JetBrains Mono', monospace",
-                            fontSize: 13,
-                            color: '#8b7fb8',
-                            margin: 0,
-                          }}
-                        >
-                          / 10
-                        </p>
-                        <p className="na-col-label" style={{ margin: 0 }}>
-                          SCORE
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ marginTop: 24 }}>
-                    <AlmanacList
-                      rows={albumsToRows(topAlbumsByScore.slice(1), 'score', 2)}
+            <AlbumGrid>
+              {[...albums]
+                .sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''))
+                .map((album) => {
+                  const summary = summaryById.get(album.userSavedAlbumId)
+                  return (
+                    <AlbumCard
+                      key={album.userSavedAlbumId}
+                      album={{ ...album, ...summary, id: album.userSavedAlbumId }}
+                      to={ownReviewLink(album.userSavedAlbumId)}
+                      meta={releaseYear(album.releaseDate) || null}
                     />
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p
-                style={{
-                  margin: '40px 0',
-                  fontSize: 13,
-                  color: '#8b7fb8',
-                  fontFamily: "'JetBrains Mono', monospace",
-                }}
-              >
-                No scored albums yet.
-              </p>
-            )}
+                  )
+                })}
+            </AlbumGrid>
 
-            {/* ── II · Songs ── */}
-            <AlmanacSection
-              numeral="II"
-              title="Songs"
-              subLabel="BY SCORE"
-              dividerLabel="II · SONGS"
-            >
+            <Horizon label="I · Albums" />
+            <TopAlbumsHero albums={data.topAlbumsByConclusionScore} link={ownReviewLink} label="Their albums · by album score" />
+
+            <StatsSection numeral="II" title="Songs" subLabel="By score">
               <div className="na-2col">
-                <AlmanacCard
-                  label="Top Songs by Score"
-                  rows={songsToRows(statsData.topSongsByScore, 'score', false)}
-                />
-                <AlmanacCard
-                  label="Top Interlude Songs"
-                  rows={songsToRows(statsData.topInterludeSongs, 'score', false)}
-                />
+                <StatCard label="Top songs" rows={songsToRows(data.topSongsByScore, 'score', ownReviewLink, false)} />
+                <StatCard label="Top interludes" rows={songsToRows(data.topInterludeSongs, 'score', ownReviewLink, false)} emptyText="No interludes scored yet." />
               </div>
-            </AlmanacSection>
+            </StatsSection>
 
-            {/* ── III · Albums ── */}
-            <AlmanacSection
-              numeral="III"
-              title="Albums"
-              subLabel="BY AVERAGE & WORDS"
-              dividerLabel="III · ALBUMS"
-            >
+            <StatsSection numeral="III" title="Albums" subLabel="By average & words">
               <div className="na-2col">
-                <AlmanacCard
-                  label="Albums by Average"
-                  rows={albumsToRows(statsData.topAlbumsByTrackAverage, 'score')}
-                />
-                <AlmanacCard
-                  label="Albums by Words Written"
-                  rows={albumsToRows(statsData.topAlbumsByWordsWritten, 'words')}
-                />
+                <StatCard label="Albums by track average" rows={albumsToRows(data.topAlbumsByTrackAverage, 'score', ownReviewLink)} />
+                <StatCard label="Albums by words" rows={albumsToRows(data.topAlbumsByWordsWritten, 'words', ownReviewLink)} />
               </div>
-            </AlmanacSection>
+            </StatsSection>
 
-            {/* ── IV · Words Written ── */}
-            <AlmanacSection
-              numeral="IV"
-              title="Words Written"
-              subLabel="BY COUNT"
-              dividerLabel="IV · WORDS WRITTEN"
-            >
+            <StatsSection numeral="IV" title="Words written" subLabel="By count">
               <div className="na-2col">
-                <AlmanacCard
-                  label="Songs by Words"
-                  rows={songsToRows(statsData.topSongsByWordsWritten, 'words', false)}
-                />
-                {/* second col: ledger preview or empty placeholder */}
-                <div />
+                <StatCard label="Songs by words" rows={songsToRows(data.topSongsByWordsWritten, 'words', ownReviewLink, false)} />
               </div>
-            </AlmanacSection>
+            </StatsSection>
 
-            {/* ── Album song rankings ── */}
-            {statsData.albumSongRankings.length > 0 && (
-              <>
-                <StellarHorizon label="V · SONG RANKINGS" />
-                <div className="na-section-header">
-                  <span className="na-roman">V</span>
-                  <h2 className="na-section-title">Song Rankings</h2>
-                  <span className="na-section-sub">PER ALBUM</span>
-                </div>
-                <div className="na-2col" style={{ marginBottom: 0 }}>
-                  {statsData.albumSongRankings.map((ranking) => (
+            {data.albumSongRankings.length > 0 && (
+              <StatsSection numeral="V" title="Song rankings" subLabel="Per album">
+                <div className="na-2col">
+                  {data.albumSongRankings.map((ranking) => (
                     <AlbumRankingCard key={ranking.userSavedAlbumId} ranking={ranking} />
                   ))}
                 </div>
-              </>
+              </StatsSection>
             )}
 
-            {/* ── Ledger ── */}
-            <StellarHorizon label="THE LEDGER" />
-            <div className="na-card na-ledger" style={{ marginTop: 16 }}>
-              <div>
-                <p className="na-kicker" style={{ marginBottom: 6 }}>
-                  Words Written
-                </p>
-                <p
-                  className="na-display-num"
-                  style={{ fontSize: 68, display: 'block', lineHeight: 1 }}
-                >
-                  <AnimatedCounter target={statsData.grandTotalWordsWritten} />
-                </p>
-                <p className="na-col-label" style={{ marginTop: 8 }}>
-                  {`Combined across all ${decodedName} reviews`}
-                </p>
-              </div>
-
-              <div>
-                <p
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: '#f2efff',
-                    fontFamily: "'Sora', sans-serif",
-                    marginBottom: 14,
-                  }}
-                >
-                  Favorite words
-                </p>
-                {statsData.favoriteWords.length > 0 ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    {statsData.favoriteWords.map((item) => (
-                      <span key={item.word} className="na-word-pill">
-                        {item.word}
-                        <span style={{ color: '#38bdf8', opacity: 0.6 }}>·</span>
-                        {item.count.toLocaleString()}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p
-                    style={{
-                      fontSize: 13,
-                      color: '#8b7fb8',
-                      fontFamily: "'JetBrains Mono', monospace",
-                    }}
-                  >
-                    No words yet.
-                  </p>
-                )}
-              </div>
-            </div>
+            <Ledger totalWords={data.grandTotalWordsWritten} favoriteWords={data.favoriteWords} caption={`Across your ${artistName} reviews`} />
           </>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
+        )}
       </main>
     </div>
   )

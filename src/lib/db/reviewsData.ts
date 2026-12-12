@@ -1,12 +1,14 @@
 import type { Json } from './database.types'
 import { supabase } from '../supabaseClient'
 import { readLyricsStatus, type LyricsStatusRecord } from '../external/lyrics'
+import { fetchAllByIds, requireAuthenticatedUserId, throwIfError } from './shared'
 
 export type ReviewSectionType = 'track' | 'conclusion'
 
 export type SavedAlbumCard = {
   userSavedAlbumId: string
   albumId: string
+  sourceAlbumId: string
   title: string
   artistName: string
   artistNames: string[]
@@ -14,6 +16,20 @@ export type SavedAlbumCard = {
   releaseDate: string | null
   totalTracks: number
   savedAt: string
+}
+
+export type ReviewStatus = 'not-started' | 'in-progress' | 'finished'
+
+/** A saved album plus a summary of the review written for it. */
+export type LibraryAlbum = SavedAlbumCard & {
+  conclusionScore: number | null
+  trackAverage: number | null
+  scoredTrackCount: number
+  /** Most recent edit to any section, or when the album was added. */
+  lastActivityAt: string
+  /** First track without a score, or null when every track is scored. */
+  nextTrackNumber: number | null
+  status: ReviewStatus
 }
 
 const extractArtistNames = (artistName: string, metadata: Json): string[] => {
@@ -83,24 +99,7 @@ export type SaveAlbumInput = {
   tracks: SaveAlbumTrackInput[]
 }
 
-const throwIfError = (error: { message: string } | null, context: string) => {
-  if (error) {
-    throw new Error(`${context}: ${error.message}`)
-  }
-}
-
-const requireAuthenticatedUserId = async () => {
-  const { data, error } = await supabase.auth.getUser()
-  throwIfError(error, 'Failed to resolve current user')
-
-  const userId = data.user?.id
-  if (!userId) {
-    throw new Error('No authenticated user. Sign in first.')
-  }
-
-  return userId
-}
-
+// Newest first. Callers that need another order sort the result themselves.
 const listSavedAlbumsByUserId = async (userId: string): Promise<SavedAlbumCard[]> => {
   const { data: savedRows, error: savedRowsError } = await supabase
     .from('user_saved_albums')
@@ -115,37 +114,39 @@ const listSavedAlbumsByUserId = async (userId: string): Promise<SavedAlbumCard[]
     return []
   }
 
-  const albumIds = rows.map((row) => row.album_id)
+  const albumRows = await fetchAllByIds(
+    rows.map((row) => row.album_id),
+    (chunk, from, to) =>
+      supabase
+        .from('albums')
+        .select('id, source_album_id, title, artist_name, cover_url, release_date, total_tracks, metadata')
+        .in('id', chunk)
+        .order('id')
+        .range(from, to),
+    'Failed to load album metadata',
+  )
 
-  const { data: albumRows, error: albumsError } = await supabase
-    .from('albums')
-    .select('id, title, artist_name, cover_url, release_date, total_tracks, metadata')
-    .in('id', albumIds)
+  const albumById = new Map(albumRows.map((album) => [album.id, album]))
 
-  throwIfError(albumsError, 'Failed to load album metadata')
+  return rows.flatMap((row) => {
+    const album = albumById.get(row.album_id)
+    if (!album) {
+      return []
+    }
 
-  const albumById = new Map((albumRows ?? []).map((album) => [album.id, album]))
-
-  return rows
-    .flatMap((row) => {
-      const album = albumById.get(row.album_id)
-      if (!album) {
-        return []
-      }
-
-      return {
-        userSavedAlbumId: row.id,
-        albumId: album.id,
-        title: album.title,
-        artistName: album.artist_name,
-        artistNames: extractArtistNames(album.artist_name, album.metadata),
-        coverUrl: album.cover_url,
-        releaseDate: album.release_date,
-        totalTracks: album.total_tracks,
-        savedAt: row.created_at,
-      }
-    })
-    .sort((a, b) => a.title.localeCompare(b.title))
+    return {
+      userSavedAlbumId: row.id,
+      albumId: album.id,
+      sourceAlbumId: album.source_album_id,
+      title: album.title,
+      artistName: album.artist_name,
+      artistNames: extractArtistNames(album.artist_name, album.metadata),
+      coverUrl: album.cover_url,
+      releaseDate: album.release_date,
+      totalTracks: album.total_tracks,
+      savedAt: row.created_at,
+    }
+  })
 }
 
 export const listSavedAlbumsForCurrentUser = async (): Promise<SavedAlbumCard[]> => {
@@ -157,6 +158,71 @@ export const listSavedAlbumsForUser = async (userId: string): Promise<SavedAlbum
   await requireAuthenticatedUserId()
   return listSavedAlbumsByUserId(userId)
 }
+
+const summarizeLibrary = async (albums: SavedAlbumCard[]): Promise<LibraryAlbum[]> => {
+  if (albums.length === 0) return []
+
+  const sectionRows = await fetchAllByIds(
+    albums.map((album) => album.userSavedAlbumId),
+    (chunk, from, to) =>
+      supabase
+        .from('review_sections')
+        .select('id, user_saved_album_id, section_type, track_number, is_interlude, score, updated_at')
+        .in('user_saved_album_id', chunk)
+        .order('id')
+        .range(from, to),
+    'Failed to load review progress',
+  )
+
+  // `averaged` mirrors the stats page: interludes count as reviewed but not toward the average.
+  type Acc = { conclusion: number | null; scored: Set<number>; total: number; averaged: number; latest: string | null }
+  const accById = new Map<string, Acc>()
+  for (const row of sectionRows) {
+    const acc = accById.get(row.user_saved_album_id) ?? { conclusion: null, scored: new Set(), total: 0, averaged: 0, latest: null }
+    if (!acc.latest || row.updated_at > acc.latest) acc.latest = row.updated_at
+    if (row.section_type === 'conclusion') {
+      acc.conclusion = row.score
+    } else if (row.score !== null && row.track_number !== null) {
+      acc.scored.add(row.track_number)
+      if (!row.is_interlude) {
+        acc.total += row.score
+        acc.averaged += 1
+      }
+    }
+    accById.set(row.user_saved_album_id, acc)
+  }
+
+  return albums.map((album) => {
+    const acc = accById.get(album.userSavedAlbumId)
+    const scoredTrackCount = acc?.scored.size ?? 0
+    let nextTrackNumber: number | null = null
+    for (let n = 1; n <= album.totalTracks; n++) {
+      if (!acc?.scored.has(n)) {
+        nextTrackNumber = n
+        break
+      }
+    }
+    const conclusionScore = acc?.conclusion ?? null
+    const status: ReviewStatus =
+      conclusionScore !== null ? 'finished' : acc ? 'in-progress' : 'not-started'
+
+    return {
+      ...album,
+      conclusionScore,
+      trackAverage: acc && acc.averaged > 0 ? acc.total / acc.averaged : null,
+      scoredTrackCount,
+      lastActivityAt: acc?.latest && acc.latest > album.savedAt ? acc.latest : album.savedAt,
+      nextTrackNumber,
+      status,
+    }
+  })
+}
+
+export const listLibraryForCurrentUser = async (): Promise<LibraryAlbum[]> =>
+  summarizeLibrary(await listSavedAlbumsForCurrentUser())
+
+export const listLibraryForUser = async (userId: string): Promise<LibraryAlbum[]> =>
+  summarizeLibrary(await listSavedAlbumsForUser(userId))
 
 const getAlbumWorkspaceByUserId = async (
   userId: string,
@@ -525,20 +591,26 @@ export const updateTrackLyricsStatus = async (trackId: string, status: LyricsSta
 export const resetAlbumDataForCurrentUser = async (userSavedAlbumId: string): Promise<void> => {
   const userId = await requireAuthenticatedUserId()
 
-  const { data: savedRow } = await supabase
+  const { data: savedRow, error: savedRowError } = await supabase
     .from('user_saved_albums')
     .select('id')
     .eq('id', userSavedAlbumId)
     .eq('user_id', userId)
     .maybeSingle()
 
+  throwIfError(savedRowError, 'Failed to load album')
+
   if (!savedRow) {
     throw new Error('Album not found or not owned by current user.')
   }
 
-  await Promise.all([
+  const [sections, tags, overrides] = await Promise.all([
     supabase.from('review_sections').delete().eq('user_saved_album_id', userSavedAlbumId),
     supabase.from('song_tags').delete().eq('user_id', userId).eq('user_saved_album_id', userSavedAlbumId),
     supabase.from('user_lyrics_overrides').delete().eq('user_id', userId).eq('user_saved_album_id', userSavedAlbumId),
   ])
+
+  throwIfError(sections.error, 'Failed to delete review notes and scores')
+  throwIfError(tags.error, 'Failed to delete tags')
+  throwIfError(overrides.error, 'Failed to delete lyrics edits')
 }
