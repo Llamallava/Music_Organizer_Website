@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import AlbumCover from '../components/AlbumCover'
 import { RecommendDialog, type RecommendItem } from '../components/RecommendDialog'
 import { Button, ButtonLink } from '../components/ui/Button'
@@ -35,6 +35,7 @@ import {
 } from '../lib/db/reviewsData'
 import { fetchLyricsAsync, toLyricsStatusRecord } from '../lib/external/lyrics'
 import { countWords, formatDuration, formatScore, formatScoreFixed, parseScore, pluralize } from '../lib/format'
+import { queueWrite, trackWrite } from '../lib/pendingWrites'
 
 // ---------------------------------------------------------------------------
 // Drafts: what's in the editor for each section, compared against what's saved.
@@ -79,6 +80,57 @@ const isDirty = (draft: Draft | undefined, saved: Draft | undefined) => {
     !sameScore(d.scoreInput, s.scoreInput)
   )
 }
+
+// ---------------------------------------------------------------------------
+// Writing sections to the database.
+// ---------------------------------------------------------------------------
+
+type WriteEntry = { key: SectionKey; draft: Draft; saved: Draft | undefined }
+type WriteOutcome = {
+  succeeded: { key: SectionKey; sent: Draft; stored: Draft; keptScore: boolean }[]
+  failed: { key: SectionKey; draft: Draft; message: string }[]
+}
+
+/**
+ * Saves sections in parallel. A score that isn't a valid number keeps its last saved
+ * value (`keptScore`) so the notes still save; manual saves check scores before this.
+ */
+const writeSections = async (userSavedAlbumId: string, entries: WriteEntry[]): Promise<WriteOutcome> => {
+  const results = await Promise.allSettled(
+    entries.map(({ key, draft, saved }) => {
+      const parsed = parseScore(draft.scoreInput)
+      const keptScore = parsed.error !== null
+      const score = keptScore ? parseScore(saved?.scoreInput ?? '').value : parsed.value
+      const trackNumber = trackNumberOf(key)
+      return queueWrite(`review-section:${userSavedAlbumId}:${key}`, async () => {
+        if (trackNumber === null) {
+          await upsertConclusionSectionForCurrentUser({ userSavedAlbumId, notesLyrically: draft.notesLyrically, score })
+        } else {
+          await upsertTrackReviewSectionForCurrentUser({
+            userSavedAlbumId,
+            trackNumber,
+            isInterlude: draft.isInterlude,
+            notesLyrically: draft.notesLyrically,
+            notesSonically: draft.notesSonically,
+            score,
+          })
+        }
+        return { key, sent: draft, stored: { ...draft, scoreInput: score === null ? '' : formatScore(score) }, keptScore }
+      })
+    }),
+  )
+
+  const outcome: WriteOutcome = { succeeded: [], failed: [] }
+  results.forEach((result, index) => {
+    const { key, draft } = entries[index]
+    if (result.status === 'fulfilled') outcome.succeeded.push(result.value)
+    else outcome.failed.push({ key, draft, message: result.reason instanceof Error ? result.reason.message : 'Save failed.' })
+  })
+  return outcome
+}
+
+/** Changes whose save on the way out of a review failed; reopening that review puts them back. */
+const strandedDrafts = new Map<string, DraftMap>()
 
 const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
 
@@ -138,14 +190,20 @@ function AlbumReviewPage() {
 
 function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
   const toast = useToast()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [workspace, setWorkspace] = useState(initial.workspace)
   const [overrides, setOverrides] = useState(initial.overrides)
   const [saved, setSaved] = useState<DraftMap>(() => buildDrafts(initial.workspace))
-  const [drafts, setDrafts] = useState<DraftMap>(() => buildDrafts(initial.workspace))
+  const [drafts, setDrafts] = useState<DraftMap>(() => ({
+    ...buildDrafts(initial.workspace),
+    ...strandedDrafts.get(initial.workspace.userSavedAlbumId),
+  }))
   const [tab, setTab] = useState<NotesField>('notesLyrically')
-  const [isSaving, setIsSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [savingCount, setSavingCount] = useState(0)
+  const [saveError, setSaveError] = useState<string | null>(() =>
+    strandedDrafts.has(initial.workspace.userSavedAlbumId) ? "Your last changes didn't save, so they're back here. Save to try again." : null,
+  )
   const [justSaved, setJustSaved] = useState<SectionKey | 'all' | null>(null)
   const [tracksOpen, setTracksOpen] = useState(false)
   const [lyricsOpen, setLyricsOpen] = useState(false)
@@ -159,7 +217,13 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
   const accent = useAlbumAccent(workspace.album.coverUrl)
 
   const { album, tracks, userSavedAlbumId } = workspace
+  const isSaving = savingCount > 0
   const order = useMemo(() => sectionOrder(tracks), [tracks])
+
+  // Restored changes now live in this workspace's drafts.
+  useEffect(() => {
+    strandedDrafts.delete(userSavedAlbumId)
+  }, [userSavedAlbumId])
   const activeKey = sectionFromParam(searchParams.get('track'), tracks)
   const activeIndex = order.indexOf(activeKey)
   const isConclusion = activeKey === CONCLUSION_KEY
@@ -255,51 +319,32 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
 
   // --- Saving -------------------------------------------------------------
 
-  const persist = async (key: SectionKey, section: Draft): Promise<Draft> => {
-    const { value, error } = parseScore(section.scoreInput)
-    if (error) throw new Error(error)
-    const trackNumber = trackNumberOf(key)
-    if (trackNumber === null) {
-      await upsertConclusionSectionForCurrentUser({ userSavedAlbumId, notesLyrically: section.notesLyrically, score: value })
-    } else {
-      await upsertTrackReviewSectionForCurrentUser({
-        userSavedAlbumId,
-        trackNumber,
-        isInterlude: section.isInterlude,
-        notesLyrically: section.notesLyrically,
-        notesSonically: section.notesSonically,
-        score: value,
-      })
-    }
-    return { ...section, scoreInput: value === null ? '' : formatScore(value) }
-  }
+  const entriesFor = (keys: SectionKey[]): WriteEntry[] => keys.map((key) => ({ key, draft: drafts[key] ?? EMPTY_DRAFT, saved: saved[key] }))
 
-  const saveSections = async (keys: SectionKey[]) => {
-    if (keys.length === 0 || isSaving) return
+  /**
+   * Saves sections and updates the editor with the result.
+   * - manual (Save, Save all): every score must be valid first, so nothing half-saves.
+   * - background (switching away from the tab): saves what it can; an invalid score
+   *   stays in the editor, unsaved, with its error showing.
+   */
+  const saveSections = async (keys: SectionKey[], mode: 'manual' | 'background' = 'manual') => {
+    if (keys.length === 0) return
 
-    // Check every score first so nothing is half-saved because of one typo.
-    for (const key of keys) {
-      const { error } = parseScore(drafts[key]?.scoreInput ?? '')
-      if (error) {
-        if (key !== activeKey) select(key)
-        setSaveError(`${sectionLabel(key, tracks)}: ${error}.`)
-        return
+    if (mode === 'manual') {
+      for (const key of keys) {
+        const { error } = parseScore(drafts[key]?.scoreInput ?? '')
+        if (error) {
+          if (key !== activeKey) select(key)
+          setSaveError(`${sectionLabel(key, tracks)}: ${error}.`)
+          return
+        }
       }
     }
 
-    setIsSaving(true)
+    setSavingCount((count) => count + 1)
     setSaveError(null)
     setJustSaved(null)
-    const snapshot = keys.map((key) => [key, drafts[key] ?? EMPTY_DRAFT] as const)
-    const results = await Promise.allSettled(snapshot.map(([key, section]) => persist(key, section)))
-
-    const succeeded: { key: SectionKey; sent: Draft; stored: Draft }[] = []
-    const failed: { key: SectionKey; message: string }[] = []
-    results.forEach((result, index) => {
-      const [key, sent] = snapshot[index]
-      if (result.status === 'fulfilled') succeeded.push({ key, sent, stored: result.value })
-      else failed.push({ key, message: result.reason instanceof Error ? result.reason.message : 'Save failed.' })
-    })
+    const { succeeded, failed } = await writeSections(userSavedAlbumId, entriesFor(keys))
 
     setSaved((previous) => {
       const next = { ...previous }
@@ -309,10 +354,10 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
     // Tidy the score text ("8.0" → "8") unless the section was edited while saving.
     setDrafts((previous) => {
       const next = { ...previous }
-      for (const { key, sent, stored } of succeeded) if (previous[key] === sent) next[key] = stored
+      for (const { key, sent, stored, keptScore } of succeeded) if (!keptScore && previous[key] === sent) next[key] = stored
       return next
     })
-    setIsSaving(false)
+    setSavingCount((count) => count - 1)
 
     if (failed.length > 0) {
       const names = failed.map((failure) => sectionLabel(failure.key, tracks)).join(', ')
@@ -320,13 +365,60 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
         failed.length === 1 ? `Couldn't save ${names}. ${failed[0].message}` : `Couldn't save ${failed.length} sections (${names}). ${failed[0].message}`,
       )
     } else {
-      setJustSaved(keys.length === 1 ? keys[0] : 'all')
-      if (keys.length > 1) toast({ message: `Saved ${pluralize(keys.length, 'section')}.`, tone: 'success' })
+      setJustSaved(mode === 'manual' && keys.length === 1 ? keys[0] : 'all')
+      if (mode === 'manual' && keys.length > 1) toast({ message: `Saved ${pluralize(keys.length, 'section')}.`, tone: 'success' })
     }
   }
 
   const saveCurrent = () => void saveSections(isActiveDirty ? [activeKey] : [])
   const saveAll = () => void saveSections(dirtyKeys)
+
+  // --- Autosave -----------------------------------------------------------
+
+  // Leaving the review (any link, the back button, another album): save everything
+  // that changed. The workspace is gone by the time this finishes, so report by toast.
+  // If it fails, the changes are kept and come back when the review is reopened.
+  const saveOnExit = useEffectEvent(() => {
+    const entries = entriesFor(dirtyKeys)
+    if (entries.length === 0) return
+    const reviewId = userSavedAlbumId
+    const title = album.title
+    const labelFor = (key: SectionKey) => sectionLabel(key, tracks)
+
+    void trackWrite(
+      writeSections(reviewId, entries).then(({ succeeded, failed }) => {
+        if (failed.length > 0) {
+          strandedDrafts.set(reviewId, Object.fromEntries(failed.map((failure) => [failure.key, failure.draft])))
+          toast({
+            tone: 'error',
+            message: `Couldn't save your changes to ${title}. ${failed[0].message}`,
+            action: { label: 'Reopen', onClick: () => navigate(`/reviews/${reviewId}?track=${paramFromSection(failed[0].key)}`) },
+            duration: 12000,
+          })
+          return
+        }
+        const kept = succeeded.find((result) => result.keptScore)
+        toast(
+          kept
+            ? { message: `Saved ${title}. ${labelFor(kept.key)} kept its old score, since the new one wasn't a number from 0 to 10.`, duration: 7000 }
+            : { message: `Saved your review of ${title}.`, tone: 'success', duration: 2500 },
+        )
+      }),
+    )
+  })
+
+  useEffect(() => () => saveOnExit(), [])
+
+  // Switching tabs or apps (on phones, often the last chance before the page is closed).
+  const onVisibilityChange = useEffectEvent(() => {
+    if (document.visibilityState === 'hidden') void saveSections(dirtyKeys, 'background')
+  })
+
+  useEffect(() => {
+    const handler = () => onVisibilityChange()
+    document.addEventListener('visibilitychange', handler)
+    return () => document.removeEventListener('visibilitychange', handler)
+  }, [])
 
   // --- Keyboard and leave guard -------------------------------------------
 
@@ -349,6 +441,7 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
     return () => document.removeEventListener('keydown', handler)
   }, [])
 
+  // Closing or reloading the tab can't wait for a save, so warn instead.
   const hasUnsaved = dirtyKeys.length > 0
   useEffect(() => {
     if (!hasUnsaved) return
@@ -592,7 +685,11 @@ function ReviewWorkspace({ initial }: { initial: LoadedReview }) {
                 <span className="ws-foot-status"><Spinner /> Saving…</span>
               ) : (
                 status && (
-                  <span className={`ws-foot-status ${status.tone}`} role={status.tone === 'is-error' ? 'alert' : 'status'}>
+                  <span
+                    className={`ws-foot-status ${status.tone}`}
+                    role={status.tone === 'is-error' ? 'alert' : 'status'}
+                    title={status.tone === 'is-dirty' ? 'Saves automatically when you leave this review' : undefined}
+                  >
                     {status.text}
                   </span>
                 )

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react'
+import { whenWritesSettle } from '../lib/pendingWrites'
 
 type AsyncState<T> = {
   key: string | null
@@ -22,6 +23,8 @@ export type AsyncResult<T> = {
  * Change `key` to load something else; results for stale keys are ignored.
  * Pass `null` as the key to skip loading. With `keepPrevious`, the last result stays
  * visible while a new key loads (useful for counters that refresh).
+ * Loads wait for any saves still in flight (see lib/pendingWrites), so they never
+ * return data from before a save the user already made.
  */
 export function useAsync<T>(
   key: string | null,
@@ -35,7 +38,7 @@ export function useAsync<T>(
   useEffect(() => {
     if (key === null) return
     let isActive = true
-    runLoad().then(
+    whenWritesSettle().then(() => runLoad()).then(
       (data) => { if (isActive) setState({ key, data, error: null }) },
       (error: unknown) => {
         if (!isActive) return
