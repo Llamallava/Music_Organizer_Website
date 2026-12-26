@@ -1,14 +1,9 @@
 export type LyricsFailureReason =
-  | 'not_configured' // Genius Edge Function is missing the GENIUS_ACCESS_TOKEN secret
-  | 'function_unreachable' // network error, or the Genius function is not deployed
   | 'search_failed' // provider search request failed
   | 'no_match' // provider had no matching song
   | 'instrumental' // provider marks the track as instrumental
-  | 'page_blocked' // Genius refused the song page request
-  | 'no_lyrics_in_page' // Genius page loaded but had no lyrics containers
-  | 'unknown'
 
-export type LyricsSource = 'lrclib' | 'genius'
+export type LyricsSource = 'lrclib'
 
 export type LyricsResult =
   | { ok: true; lyrics: string; source: LyricsSource; url: string }

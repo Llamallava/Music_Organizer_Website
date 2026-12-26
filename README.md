@@ -54,7 +54,7 @@ Choose which album covers cycle through the home page background. Toggle between
 | Database + Auth | Supabase (PostgreSQL) |
 | Music metadata | Deezer API (via a Supabase Edge Function), MusicBrainz API as fallback |
 | Album + artist images | Deezer, Spotify (via Supabase Edge Functions) |
-| Lyrics | Genius API |
+| Lyrics | LRCLIB |
 
 ---
 
@@ -77,13 +77,6 @@ Album search needs the `deezer` Edge Function deployed (no key required):
 
 ```bash
 supabase functions deploy deezer
-```
-
-Lyrics need the `genius-lyrics` Edge Function deployed with a Genius API token as a secret:
-
-```bash
-supabase secrets set GENIUS_ACCESS_TOKEN=your_genius_token
-supabase functions deploy genius-lyrics
 ```
 
 ```bash
@@ -115,7 +108,7 @@ src/
 
 - **Deezer** -- album and track metadata plus covers, no key required. Called through a Supabase Edge Function because Deezer sends no CORS headers. Its terms allow non-commercial use only and restrict storing its content
 - **MusicBrainz** -- fallback metadata for releases Deezer doesn't have, no auth required
-- **Genius** -- song lyrics, looked up through a Supabase Edge Function that holds the API token server-side
+- **LRCLIB** -- song lyrics, no key required
 - **Spotify** -- artist images, and covers for MusicBrainz results, called through a Supabase Edge Function so the client secret stays server-side
 
 ---

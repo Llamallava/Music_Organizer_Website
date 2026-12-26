@@ -1,5 +1,4 @@
-// Lyrics lookup entry point: LRCLIB first (no token needed), Genius Edge Function as fallback.
-import { fetchGeniusLyricsAsync } from './geniusLyrics'
+// Lyrics lookup entry point: LRCLIB, plus the status saved with each track.
 import { fetchLrclibLyricsAsync } from './lrclibLyrics'
 import type {
   LyricsFailureReason,
@@ -23,12 +22,7 @@ export type {
 const REASON_TO_STATUS: Record<LyricsFailureReason, LyricsStatus> = {
   no_match: 'not_found',
   instrumental: 'instrumental',
-  not_configured: 'error',
-  function_unreachable: 'error',
   search_failed: 'error',
-  page_blocked: 'error',
-  no_lyrics_in_page: 'error',
-  unknown: 'error',
 }
 
 export const toLyricsStatusRecord = (result: LyricsResult): LyricsStatusRecord => {
@@ -38,7 +32,7 @@ export const toLyricsStatusRecord = (result: LyricsResult): LyricsStatusRecord =
 }
 
 const LYRICS_STATUSES = new Set<string>(['found', 'not_found', 'instrumental', 'error'])
-const LYRICS_SOURCES = new Set<string>(['lrclib', 'genius'])
+const LYRICS_SOURCES = new Set<string>(['lrclib'])
 
 // Reads metadata.lyrics from an album_tracks row. Returns null for tracks saved
 // before statuses were recorded, or if the value is malformed.
@@ -63,21 +57,11 @@ export const readLyricsStatus = (metadata: unknown): LyricsStatusRecord | null =
   }
 }
 
-// Never throws. On failure, the message is the primary (LRCLIB) reason, since
-// that is the more meaningful one while the Genius function may not be deployed.
+// Never throws; failures come back as a reason and message.
 export const fetchLyricsAsync = async (lookup: LyricsLookup): Promise<LyricsResult> => {
-  const lrclib = await fetchLrclibLyricsAsync(lookup)
-  if (lrclib.ok) return lrclib
-
-  // LRCLIB knowing the track is instrumental is a confident answer; don't second-guess it.
-  if (lrclib.reason === 'instrumental') return lrclib
-
-  const genius = await fetchGeniusLyricsAsync(lookup)
-  if (genius.ok) return genius
-
-  console.warn(
-    `[lyrics] "${lookup.artistName ?? ''} - ${lookup.songName}": ` +
-      `lrclib=${lrclib.reason} (${lrclib.message}); genius=${genius.reason} (${genius.message})`,
-  )
-  return lrclib
+  const result = await fetchLrclibLyricsAsync(lookup)
+  if (!result.ok && result.reason !== 'instrumental') {
+    console.warn(`[lyrics] "${lookup.artistName ?? ''} - ${lookup.songName}": ${result.reason} (${result.message})`)
+  }
+  return result
 }
