@@ -30,7 +30,7 @@ Browse your saved artists with cover images pulled from Spotify. Tap an artist t
 
 **Search**
 
-Find albums and songs using MusicBrainz. Results show cover art and metadata. From search you can add anything directly to your library.
+Find albums and songs using Deezer, with MusicBrainz as a backup. Results show cover art and metadata. From search you can add anything directly to your library.
 
 **Playlists**
 
@@ -52,8 +52,8 @@ Choose which album covers cycle through the home page background. Toggle between
 | Routing | React Router v7 |
 | Animation | Framer Motion |
 | Database + Auth | Supabase (PostgreSQL) |
-| Music metadata | MusicBrainz API |
-| Album + artist images | Cover Art Archive, Spotify (via Supabase Edge Functions) |
+| Music metadata | Deezer API (via a Supabase Edge Function), MusicBrainz API as fallback |
+| Album + artist images | Deezer, Spotify (via Supabase Edge Functions) |
 | Lyrics | Genius API |
 
 ---
@@ -71,6 +71,12 @@ Create a `.env` file in the project root:
 ```
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+```
+
+Album search needs the `deezer` Edge Function deployed (no key required):
+
+```bash
+supabase functions deploy deezer
 ```
 
 Lyrics need the `genius-lyrics` Edge Function deployed with a Genius API token as a secret:
@@ -100,16 +106,16 @@ src/
 └── lib/
     ├── supabaseClient.ts
     ├── db/         # all Supabase queries (reviews, profiles, friends, stats, playlists)
-    └── external/   # MusicBrainz, Genius, Spotify integrations
+    └── external/   # Deezer, MusicBrainz, lyrics, Spotify integrations
 ```
 
 ---
 
 ## External services
 
-- **MusicBrainz** -- album and track metadata, no auth required
-- **Cover Art Archive** -- album cover images via MusicBrainz release IDs
+- **Deezer** -- album and track metadata plus covers, no key required. Called through a Supabase Edge Function because Deezer sends no CORS headers. Its terms allow non-commercial use only and restrict storing its content
+- **MusicBrainz** -- fallback metadata for releases Deezer doesn't have, no auth required
 - **Genius** -- song lyrics, looked up through a Supabase Edge Function that holds the API token server-side
-- **Spotify** -- album covers and artist images, called through a Supabase Edge Function so the client secret stays server-side
+- **Spotify** -- artist images, and covers for MusicBrainz results, called through a Supabase Edge Function so the client secret stays server-side
 
 ---

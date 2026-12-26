@@ -1,3 +1,4 @@
+import type { MetadataProvider } from '../external/metadataTypes'
 import { supabase } from '../supabaseClient'
 
 export type Playlist = {
@@ -53,7 +54,7 @@ type AddLocalSongToPlaylistParams = {
 
 type AddExternalSongToPlaylistParams = {
   playlistId: string
-  sourceProvider: 'musicbrainz'
+  sourceProvider: MetadataProvider
   sourceSongId: string
   songName: string
   artistName: string

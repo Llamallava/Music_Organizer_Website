@@ -9,10 +9,13 @@ import { PageHeader } from '../components/ui/Layout'
 import { EmptyState, ErrorState, Spinner } from '../components/ui/States'
 import { useAsync } from '../hooks/useAsync'
 import { listSavedAlbumsForCurrentUser, saveAlbumForCurrentUser } from '../lib/db/reviewsData'
-import { fetchAlbumTracksWithLyrics, searchAlbums, type AlbumSearchResult } from '../lib/external/musicMetadata'
+import { fetchAlbumForSaving, fetchReleaseDate, searchAlbums, type AlbumSearchResult } from '../lib/external/musicMetadata'
+import { normalize } from '../lib/external/textMatch'
 import { pluralize, releaseYear } from '../lib/format'
 
 const RESULTS_STEP = 12
+
+const nameKey = (artistName: string, title: string) => `${normalize(artistName)}|${normalize(title)}`
 
 function AddAlbumPage() {
   const navigate = useNavigate()
@@ -20,6 +23,7 @@ function AddAlbumPage() {
   // The submitted search lives in the URL, so Back and reload return to the same results.
   const submittedArtist = params.get('artist') ?? ''
   const submittedAlbum = params.get('album') ?? ''
+  const onlyMusicBrainz = params.get('source') === 'musicbrainz'
   const hasQuery = Boolean(submittedArtist.trim() || submittedAlbum.trim())
 
   const [artist, setArtist] = useState(submittedArtist)
@@ -30,18 +34,33 @@ function AddAlbumPage() {
   const [saving, setSaving] = useState<AlbumSearchResult | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  const search = useAsync(hasQuery ? `album-search:${submittedArtist}\u0000${submittedAlbum}` : null, () =>
-    searchAlbums({ artistName: submittedArtist, albumTitle: submittedAlbum }),
+  const search = useAsync(hasQuery ? `album-search:${onlyMusicBrainz}:${submittedArtist}\u0000${submittedAlbum}` : null, () =>
+    searchAlbums({ artistName: submittedArtist, albumTitle: submittedAlbum }, onlyMusicBrainz ? 'musicbrainz' : undefined),
   )
   const library = useAsync('saved-albums', listSavedAlbumsForCurrentUser)
-  const savedIdBySource = useMemo(
-    () => new Map((library.data ?? []).map((album) => [album.sourceAlbumId, album.userSavedAlbumId])),
-    [library.data],
-  )
+  // Albums saved from another provider or edition have a different source id, so names are checked too.
+  const saved = useMemo(() => {
+    const bySourceId = new Map<string, string>()
+    const byName = new Map<string, string>()
+    for (const album of library.data ?? []) {
+      bySourceId.set(album.sourceAlbumId, album.userSavedAlbumId)
+      for (const artist of [album.artistName, ...album.artistNames]) {
+        byName.set(nameKey(artist, album.title), album.userSavedAlbumId)
+      }
+    }
+    return { bySourceId, byName }
+  }, [library.data])
+  const findSavedId = (album: AlbumSearchResult) =>
+    saved.bySourceId.get(album.sourceAlbumId) ?? saved.byName.get(nameKey(album.artistName, album.title))
 
   const results = search.data ?? []
   const selected = results.find((album) => album.sourceAlbumId === selectedId) ?? null
-  const selectedSavedId = selected ? savedIdBySource.get(selected.sourceAlbumId) : undefined
+  const selectedSavedId = selected ? findSavedId(selected) : undefined
+  const isSameNameOnly = selected !== null && selectedSavedId !== undefined && !saved.bySourceId.has(selected.sourceAlbumId)
+  const selectedDate = useAsync(selected ? `release-date:${selected.sourceProvider}:${selected.sourceAlbumId}` : null, () =>
+    selected ? fetchReleaseDate(selected) : Promise.resolve(null),
+  )
+  const selectedYear = releaseYear(selectedDate.data)
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -57,25 +76,22 @@ function AddAlbumPage() {
     if (albumTitle.trim()) next.set('album', albumTitle.trim())
     setParams(next, { replace: true })
     // Same query again: fetch fresh results rather than doing nothing.
-    if (next.get('artist') === (submittedArtist || null) && next.get('album') === (submittedAlbum || null)) search.reload()
+    if (!onlyMusicBrainz && next.get('artist') === (submittedArtist || null) && next.get('album') === (submittedAlbum || null)) search.reload()
+  }
+
+  const searchMusicBrainz = () => {
+    setSelectedId(null)
+    setVisibleCount(RESULTS_STEP)
+    const next = new URLSearchParams(params)
+    next.set('source', 'musicbrainz')
+    setParams(next, { replace: true })
   }
 
   const addToLibrary = async (album: AlbumSearchResult) => {
     setSaving(album)
     setSaveError(null)
     try {
-      const tracks = await fetchAlbumTracksWithLyrics(album.sourceAlbumId, album.artistName, album.artistNames)
-      if (tracks.length === 0) throw new Error("MusicBrainz doesn't list any tracks for this release. Try another version of the album.")
-      const userSavedAlbumId = await saveAlbumForCurrentUser({
-        sourceProvider: album.sourceProvider,
-        sourceAlbumId: album.sourceAlbumId,
-        title: album.title,
-        artistName: album.artistName,
-        coverUrl: album.coverUrl,
-        releaseDate: album.releaseDate,
-        metadata: { artists: album.artistNames },
-        tracks,
-      })
+      const userSavedAlbumId = await saveAlbumForCurrentUser(await fetchAlbumForSaving(album))
       navigate(`/reviews/${userSavedAlbumId}`, { replace: true })
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not add this album.')
@@ -84,7 +100,7 @@ function AddAlbumPage() {
 
   return (
     <main className="page">
-      <PageHeader title="Add an album" subtitle="Search MusicBrainz, pick the right release, and start reviewing." />
+      <PageHeader title="Add an album" subtitle="Search for an album, pick the right release, and start reviewing." />
 
       <form onSubmit={onSubmit} className="card card-pad" noValidate>
         <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
@@ -120,7 +136,7 @@ function AddAlbumPage() {
             <AlbumGrid>
               {results.slice(0, visibleCount).map((album, index) => {
                 const isSelected = album.sourceAlbumId === selectedId
-                const inLibrary = savedIdBySource.has(album.sourceAlbumId)
+                const inLibrary = findSavedId(album) !== undefined
                 const year = releaseYear(album.releaseDate)
                 return (
                   <button
@@ -155,24 +171,39 @@ function AddAlbumPage() {
           </>
         )}
 
+        {search.data && results.some((album) => album.sourceProvider === 'deezer') && (
+          <p className="mt-8 text-center text-sm text-ink-3">
+            Not seeing it? MusicBrainz lists more rare and older releases, but can be slow.{' '}
+            <button type="button" className="font-semibold text-ink underline" onClick={searchMusicBrainz}>
+              Search MusicBrainz
+            </button>
+          </p>
+        )}
+
         {!hasQuery && (
           <EmptyState icon={<SearchIcon size={22} />} title="Find an album to review">
-            Albums come from MusicBrainz. Tracklists and lyrics are fetched when you add one.
+            Albums come from Deezer, with MusicBrainz as a backup. Tracklists and lyrics are fetched when you add one.
           </EmptyState>
         )}
       </div>
 
       {selected && (
-        <div className="action-bar" role="region" aria-label="Selected album">
+        <div className="action-bar flex-wrap sm:flex-nowrap" role="region" aria-label="Selected album">
           <AlbumCover src={selected.coverUrl} alt="" title={selected.title} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-semibold text-ink">{selected.title}</p>
-            <p className="truncate text-sm text-ink-3">{selected.artistName}</p>
+            <p className="truncate text-sm text-ink-3">
+              {selected.artistName}
+              {selectedYear && ` · ${selectedYear}`}
+            </p>
           </div>
           {selectedSavedId ? (
-            <Button variant="primary" onClick={() => navigate(`/reviews/${selectedSavedId}`)}>
-              Open review <ArrowRightIcon size={16} />
-            </Button>
+            <div className={isSameNameOnly ? 'flex w-full flex-wrap justify-end gap-2 sm:w-auto' : undefined}>
+              {isSameNameOnly && <Button onClick={() => void addToLibrary(selected)}>Add as a separate album</Button>}
+              <Button variant="primary" onClick={() => navigate(`/reviews/${selectedSavedId}`)}>
+                Open review <ArrowRightIcon size={16} />
+              </Button>
+            </div>
           ) : (
             <Button variant="primary" onClick={() => void addToLibrary(selected)}>
               <PlusIcon size={16} /> Add to library

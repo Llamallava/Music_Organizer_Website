@@ -42,8 +42,8 @@ Last updated: 2026-02-17
 - One review set per album per user (users can return and edit over time).
 
 ## External Data Sources (Current Direction)
-- Metadata source (active): MusicBrainz API (`release` search + `release` lookup).
-- Album cover source (active): Cover Art Archive (`coverartarchive.org`) by MusicBrainz release id.
+- Metadata source (active): Deezer API through the `deezer` Edge Function, with MusicBrainz as the fallback.
+- Album cover source (active): Deezer; Spotify for albums that come from MusicBrainz.
 - Lyrics source: undecided.
 
 ## Pending Decisions

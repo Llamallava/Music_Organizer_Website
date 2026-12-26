@@ -34,8 +34,8 @@ function PlaylistsPage() {
   const [shareTargetByPlaylistId, setShareTargetByPlaylistId] = useState<Record<string, string>>({})
   const [newPlaylistName, setNewPlaylistName] = useState('')
   const [selectedAddPlaylistId, setSelectedAddPlaylistId] = useState('')
-  const [musicBrainzArtistQuery, setMusicBrainzArtistQuery] = useState('')
-  const [musicBrainzSongQuery, setMusicBrainzSongQuery] = useState('')
+  const [artistQuery, setArtistQuery] = useState('')
+  const [songQuery, setSongQuery] = useState('')
   const [searchResults, setSearchResults] = useState<SongSearchResult[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
@@ -205,7 +205,7 @@ function PlaylistsPage() {
     setInfoMessage(null)
     setIsSearchingSongs(true)
 
-    if (!musicBrainzArtistQuery.trim() && !musicBrainzSongQuery.trim()) {
+    if (!artistQuery.trim() && !songQuery.trim()) {
       setErrorMessage('Enter a song title, artist name, or both.')
       setIsSearchingSongs(false)
       return
@@ -213,13 +213,13 @@ function PlaylistsPage() {
 
     try {
       const results = await searchSongs({
-        artistName: musicBrainzArtistQuery,
-        songTitle: musicBrainzSongQuery,
+        artistName: artistQuery,
+        songTitle: songQuery,
       })
 
       setSearchResults(results)
       if (results.length === 0) {
-        setInfoMessage('No MusicBrainz song results found for that search.')
+        setInfoMessage('No song results found for that search.')
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to search songs.'
@@ -314,7 +314,7 @@ function PlaylistsPage() {
 
         <h1 className="mt-5 text-3xl font-black text-ink">Playlists</h1>
         <p className="mt-2 text-sm text-ink">
-          Create playlists, share them with friends, and add songs from MusicBrainz.
+          Create playlists, share them with friends, and add songs to them.
         </p>
 
         <form
@@ -343,7 +343,7 @@ function PlaylistsPage() {
         </form>
 
         <section className="mt-6 rounded-xl border border-edge bg-surface p-4 shadow-sm">
-          <h2 className="text-lg font-bold text-ink">Add Songs From MusicBrainz</h2>
+          <h2 className="text-lg font-bold text-ink">Add Songs</h2>
           <p className="mt-1 text-sm text-ink">
             Search individual songs and add them directly to one of your playlists.
           </p>
@@ -354,8 +354,8 @@ function PlaylistsPage() {
                 Song title
                 <input
                   type="text"
-                  value={musicBrainzSongQuery}
-                  onChange={(event) => setMusicBrainzSongQuery(event.target.value)}
+                  value={songQuery}
+                  onChange={(event) => setSongQuery(event.target.value)}
                   className="mt-1 w-full rounded-lg border border-edge px-3 py-2 text-sm"
                 />
               </label>
@@ -364,8 +364,8 @@ function PlaylistsPage() {
                 Artist name
                 <input
                   type="text"
-                  value={musicBrainzArtistQuery}
-                  onChange={(event) => setMusicBrainzArtistQuery(event.target.value)}
+                  value={artistQuery}
+                  onChange={(event) => setArtistQuery(event.target.value)}
                   className="mt-1 w-full rounded-lg border border-edge px-3 py-2 text-sm"
                 />
               </label>
