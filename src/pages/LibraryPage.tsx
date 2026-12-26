@@ -14,6 +14,7 @@ import { useToast } from '../components/ui/toast'
 import { useAuth } from '../contexts/auth'
 import { useBackground } from '../contexts/background'
 import { useAsync } from '../hooks/useAsync'
+import { listEntriesLostWithAlbum } from '../lib/db/customStatsData'
 import { setHomeBackgroundForCurrentUser } from '../lib/db/profileData'
 import {
   listLibraryForCurrentUser,
@@ -122,6 +123,10 @@ function LibraryPage() {
   const [recommendItem, setRecommendItem] = useState<RecommendItem | null>(null)
   const [pendingRemove, setPendingRemove] = useState<LibraryAlbum | null>(null)
   const [pendingReset, setPendingReset] = useState<LibraryAlbum | null>(null)
+
+  // Custom stats that would lose entries along with the album being removed.
+  const lostEntries = useAsync(pendingRemove ? `lost-entries:${pendingRemove.userSavedAlbumId}` : null, () => listEntriesLostWithAlbum(pendingRemove?.userSavedAlbumId ?? ''))
+  const lostCount = lostEntries.data?.reduce((sum, stat) => sum + stat.entryCount, 0) ?? 0
 
   const albums = useMemo(() => library.data ?? [], [library.data])
   const visible = useMemo(
@@ -255,6 +260,13 @@ function LibraryPage() {
         description={
           <>
             Removes <strong className="text-ink">{pendingRemove?.title}</strong> and everything you've written about it. This can't be undone.
+            {lostEntries.error && ' Any custom stat entries that depend on it are removed too.'}
+            {lostCount > 0 && (
+              <span className="mt-2 block">
+                It also takes {pluralize(lostCount, 'entry', 'entries')} off your custom stats:{' '}
+                <strong className="text-ink">{lostEntries.data?.map((stat) => stat.statName).join(', ')}</strong>.
+              </span>
+            )}
           </>
         }
         confirmLabel="Remove album"

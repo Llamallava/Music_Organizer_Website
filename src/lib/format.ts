@@ -18,6 +18,20 @@ export const formatDuration = (seconds: number | null | undefined): string => {
     : `${m}:${String(s).padStart(2, '0')}`
 }
 
+/** A point in a song. Unlike formatDuration, 0 is a real value: "0:00". */
+export const formatTimestamp = (seconds: number): string => formatDuration(seconds) || '0:00'
+
+/** Parses "2:14", "1:02:14" or plain seconds. Returns null for anything else. */
+export const parseTimestamp = (input: string): number | null => {
+  const trimmed = input.trim()
+  if (/^\d{1,5}$/.test(trimmed)) return Number(trimmed)
+  const match = /^(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)$/.exec(trimmed)
+  if (!match) return null
+  const [, hours, minutes, seconds] = match
+  if (hours !== undefined && Number(minutes) > 59) return null
+  return Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds)
+}
+
 /** 8 → "8", 7.5 → "7.5" */
 export const formatScore = (score: number) => score.toFixed(1).replace(/\.0$/, '')
 

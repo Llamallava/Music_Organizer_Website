@@ -14,6 +14,8 @@ Search for any album, add it to your library, and review each track individually
 
 The stats page breaks down your listening habits, top artists, score distributions, and other data pulled from your saved albums and reviews.
 
+Add custom stats for whatever matters to you: hand-ranked lists of moments (riffs, solos, breakdowns), songs, albums or artists from your library. Arrange every section of the page in the order you like; friends see the same layout.
+
 **Friends**
 
 Share a friend code with someone to connect. Once connected, you can view each other's libraries, reviews, and send song recommendations. Recommendations trigger notifications on the receiving end.

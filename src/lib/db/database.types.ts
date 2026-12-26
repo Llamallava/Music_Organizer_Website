@@ -451,6 +451,120 @@ export type Database = {
           },
         ]
       }
+      custom_stats: {
+        Row: {
+          id: string
+          user_id: string
+          name: string
+          entry_type: 'moment' | 'song' | 'album' | 'artist'
+          size: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          name: string
+          entry_type: 'moment' | 'song' | 'album' | 'artist'
+          size?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          name?: string
+          entry_type?: 'moment' | 'song' | 'album' | 'artist'
+          size?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      custom_stat_entries: {
+        Row: {
+          id: string
+          custom_stat_id: string
+          entry_type: 'moment' | 'song' | 'album' | 'artist'
+          user_saved_album_id: string | null
+          track_number: number | null
+          artist_name: string | null
+          label: string | null
+          start_seconds: number | null
+          end_seconds: number | null
+          note: string
+          is_benched: boolean
+          sort_order: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          custom_stat_id: string
+          entry_type: 'moment' | 'song' | 'album' | 'artist'
+          user_saved_album_id?: string | null
+          track_number?: number | null
+          artist_name?: string | null
+          label?: string | null
+          start_seconds?: number | null
+          end_seconds?: number | null
+          note?: string
+          is_benched?: boolean
+          sort_order: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          custom_stat_id?: string
+          entry_type?: 'moment' | 'song' | 'album' | 'artist'
+          user_saved_album_id?: string | null
+          track_number?: number | null
+          artist_name?: string | null
+          label?: string | null
+          start_seconds?: number | null
+          end_seconds?: number | null
+          note?: string
+          is_benched?: boolean
+          sort_order?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'custom_stat_entries_stat_fkey'
+            columns: ['custom_stat_id', 'entry_type']
+            isOneToOne: false
+            referencedRelation: 'custom_stats'
+            referencedColumns: ['id', 'entry_type']
+          },
+          {
+            foreignKeyName: 'custom_stat_entries_user_saved_album_id_fkey'
+            columns: ['user_saved_album_id']
+            isOneToOne: false
+            referencedRelation: 'user_saved_albums'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      stats_layouts: {
+        Row: {
+          user_id: string
+          section_order: string[]
+          updated_at: string
+        }
+        Insert: {
+          user_id: string
+          section_order?: string[]
+          updated_at?: string
+        }
+        Update: {
+          user_id?: string
+          section_order?: string[]
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: Record<string, never>
     Functions: {
@@ -483,6 +597,42 @@ export type Database = {
           enabled: boolean
         }
         Returns: void
+      }
+      add_custom_stat_entry: {
+        Args: {
+          p_custom_stat_id: string
+          p_user_saved_album_id?: string | null
+          p_track_number?: number | null
+          p_artist_name?: string | null
+          p_label?: string | null
+          p_start_seconds?: number | null
+          p_end_seconds?: number | null
+          p_note?: string
+        }
+        Returns: { entry_id: string; benched: boolean }[]
+      }
+      set_custom_stat_order: {
+        Args: {
+          p_custom_stat_id: string
+          p_ranked: string[]
+          p_bench: string[]
+        }
+        Returns: undefined
+      }
+      update_custom_stat: {
+        Args: {
+          p_custom_stat_id: string
+          p_name: string
+          p_entry_type: string
+          p_size: number
+        }
+        Returns: undefined
+      }
+      custom_stat_entries_lost_with_album: {
+        Args: {
+          p_user_saved_album_id: string
+        }
+        Returns: { stat_name: string; entry_count: number }[]
       }
     }
     Enums: Record<string, never>

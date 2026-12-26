@@ -1451,6 +1451,55 @@ a.na-list-row:hover .na-list-title { color: #fff; }
   .na-content { padding: 0 16px 56px; }
 }
 
+/* Custom stats */
+.sortable { position: relative; display: flex; align-items: center; gap: 12px; border-radius: 10px; }
+.sortable-handle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-ink-4);
+  cursor: grab;
+  touch-action: none;
+}
+.sortable-handle:hover, .sortable-handle:focus-visible { color: var(--color-ink); background: rgba(139, 92, 246, 0.14); }
+.sortable-handle:active { cursor: grabbing; }
+.arrange-row { min-height: 48px; padding: 4px 12px 4px 4px; font-size: 14px; }
+.entry-row { display: flex; align-items: center; gap: 12px; padding: 8px; }
+.entry-row.is-benched > :not(.sortable-handle, .is-open) { opacity: 0.7; }
+.entry-rank { width: 24px; flex-shrink: 0; }
+.entry-time { margin-top: 2px; font-family: var(--font-mono); font-size: 12px; color: #c7d7ff; }
+.entry-note { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--color-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bench-divider {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 14px 8px 6px;
+  border-top: 1px dashed var(--color-edge-strong);
+  font-size: 12.5px;
+  color: var(--color-ink-3);
+}
+.pick-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.pick-list-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.pick-list-item:hover, .pick-list-item:focus-visible { background: rgba(139, 92, 246, 0.14); }
+
 /* Starry divider */
 .horizon { position: relative; height: 1px; margin: 36px 0 22px; background: linear-gradient(90deg, transparent 0%, rgba(196, 181, 253, 0.35) 18%, rgba(196, 181, 253, 0.5) 50%, rgba(196, 181, 253, 0.35) 82%, transparent 100%); }
 .horizon i { position: absolute; top: -2px; width: 1px; height: 5px; background: rgba(196, 181, 253, 0.55); }

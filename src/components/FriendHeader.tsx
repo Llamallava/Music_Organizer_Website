@@ -32,7 +32,7 @@ export function FriendHeader({ friend }: { friend: FriendProfile }) {
           label={`${toPossessive(name)} pages`}
           tabs={[
             { label: 'Library', to: base, active: location.pathname === base, icon: <DiscIcon size={15} /> },
-            { label: 'Stats', to: `${base}/stats`, active: location.pathname === `${base}/stats`, icon: <BarChartIcon size={15} /> },
+            { label: 'Stats', to: `${base}/stats`, active: location.pathname.startsWith(`${base}/stats`), icon: <BarChartIcon size={15} /> },
           ]}
         />
         <Menu

@@ -5,6 +5,7 @@ import AlbumReviewPage from '../pages/AlbumReviewPage'
 import ArtistDetailPage from '../pages/ArtistDetailPage'
 import ArtistsPage from '../pages/ArtistsPage'
 import AuthPage from '../pages/AuthPage'
+import CustomStatPage from '../pages/CustomStatPage'
 import FriendAlbumReviewPage from '../pages/FriendAlbumReviewPage'
 import FriendLibraryPage from '../pages/FriendLibraryPage'
 import FriendsPage from '../pages/FriendsPage'
@@ -46,9 +47,11 @@ export const APP_ROUTES: AppRoute[] = [
   { path: '/artists/:artistName', element: <ArtistDetailPage />, title: 'Artist', access: 'protected', parent: '/artists', section: 'library', seed: 10245 },
   { path: '/search', element: <SearchPage />, title: 'Search', access: 'protected', section: 'search', seed: 21356 },
   { path: '/stats', element: <MyStatsPage />, title: 'My stats', access: 'protected', section: 'stats', seed: 85023 },
+  { path: '/stats/custom/:customStatId', element: <CustomStatPage />, title: 'Custom stat', access: 'protected', parent: '/stats', section: 'stats', seed: 85023 },
   { path: '/friends', element: <FriendsPage />, title: 'Friends', access: 'protected', section: 'friends', seed: 32467 },
   { path: '/friends/:friendUserId', element: <FriendLibraryPage />, title: 'Friend', access: 'protected', parent: '/friends', section: 'friends', seed: 43578 },
   { path: '/friends/:friendUserId/stats', element: <MyStatsPage />, title: 'Friend stats', access: 'protected', parent: '/friends/:friendUserId', section: 'friends', seed: 76801 },
+  { path: '/friends/:friendUserId/stats/custom/:customStatId', element: <CustomStatPage />, title: 'Friend stats', access: 'protected', parent: '/friends/:friendUserId/stats', section: 'friends', seed: 76801 },
   { path: '/friends/:friendUserId/reviews/:userSavedAlbumId', element: <FriendAlbumReviewPage />, title: 'Friend review', access: 'protected', parent: '/friends/:friendUserId', section: 'friends', fullHeight: true, seed: 65790 },
   { path: '/to-listen', element: <ToListenPage />, title: 'To-Listen', access: 'protected', section: 'to-listen', seed: 22245 },
   { path: '/settings', element: <SettingsPage />, title: 'Settings', access: 'protected', parent: '/', seed: 99023 },

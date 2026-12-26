@@ -54,3 +54,4 @@ export const ListIcon = make(<><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6
 export const HeadphonesIcon = make(<><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></>)
 export const AlertIcon = make(<><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></>)
 export const BarChartIcon = make(<path d="M12 20V10M18 20V4M6 20v-4" />)
+export const GripIcon = make(<path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01" strokeWidth={3} />)
