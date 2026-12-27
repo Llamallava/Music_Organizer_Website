@@ -33,6 +33,8 @@ function AddAlbumPage() {
   const [visibleCount, setVisibleCount] = useState(RESULTS_STEP)
   const [saving, setSaving] = useState<AlbumSearchResult | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  // Set once the album in `saving` has been added; the dialog then offers where to go next.
+  const [addedId, setAddedId] = useState<string | null>(null)
 
   const search = useAsync(hasQuery ? `album-search:${onlyMusicBrainz}:${submittedArtist}\u0000${submittedAlbum}` : null, () =>
     searchAlbums({ artistName: submittedArtist, albumTitle: submittedAlbum }, onlyMusicBrainz ? 'musicbrainz' : undefined),
@@ -90,12 +92,19 @@ function AddAlbumPage() {
   const addToLibrary = async (album: AlbumSearchResult) => {
     setSaving(album)
     setSaveError(null)
+    setAddedId(null)
     try {
-      const userSavedAlbumId = await saveAlbumForCurrentUser(await fetchAlbumForSaving(album))
-      navigate(`/reviews/${userSavedAlbumId}`, { replace: true })
+      setAddedId(await saveAlbumForCurrentUser(await fetchAlbumForSaving(album)))
+      // Refresh the "In library" badges behind the dialog.
+      library.reload()
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not add this album.')
     }
+  }
+
+  const closeSaveDialog = () => {
+    setSaving(null)
+    if (addedId) setSelectedId(null)
   }
 
   return (
@@ -181,9 +190,7 @@ function AddAlbumPage() {
         )}
 
         {!hasQuery && (
-          <EmptyState icon={<SearchIcon size={22} />} title="Find an album to review">
-            Albums come from Deezer, with MusicBrainz as a backup. Tracklists and lyrics are fetched when you add one.
-          </EmptyState>
+          <EmptyState icon={<SearchIcon size={22} />} title="Find an album to review" />
         )}
       </div>
 
@@ -214,11 +221,22 @@ function AddAlbumPage() {
 
       <Dialog
         open={saving !== null}
-        onClose={() => setSaving(null)}
-        busy={saveError === null}
-        title={saveError ? "Couldn't add this album" : 'Adding to your library'}
+        onClose={closeSaveDialog}
+        busy={saveError === null && addedId === null}
+        title={saveError ? "Couldn't add this album" : addedId ? 'Added to your library' : 'Adding to your library'}
         maxWidth={380}
-        actions={saveError ? <Button onClick={() => setSaving(null)}>Close</Button> : undefined}
+        actions={
+          saveError ? (
+            <Button onClick={closeSaveDialog}>Close</Button>
+          ) : addedId ? (
+            <>
+              <Button onClick={closeSaveDialog}>Stay</Button>
+              <Button variant="primary" onClick={() => navigate(`/reviews/${addedId}`, { replace: true })}>
+                Go to album <ArrowRightIcon size={16} />
+              </Button>
+            </>
+          ) : undefined
+        }
       >
         {saving && (
           <div className="flex flex-col items-center gap-4 text-center">
@@ -231,11 +249,11 @@ function AddAlbumPage() {
             </div>
             {saveError ? (
               <div className="notice notice-error w-full text-left">{saveError}</div>
-            ) : (
+            ) : !addedId ? (
               <div className="flex items-center gap-3 text-sm text-ink-3">
                 <Spinner /> Fetching the tracklist and lyrics. This can take a little while.
               </div>
-            )}
+            ) : null}
           </div>
         )}
       </Dialog>
